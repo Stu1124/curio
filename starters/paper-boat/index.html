@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Lantern Drift</title>
+<!-- step: Setting the evening mood -->
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{width:100%;height:100dvh;overflow:hidden;background:#16324a;font-family:ui-rounded,-apple-system,system-ui,sans-serif;color:#f3ead8;touch-action:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#hud{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top) + 10px);display:flex;justify-content:space-between;align-items:center;padding:0 16px;pointer-events:none}
+#score{font-size:30px;font-weight:800;text-shadow:0 2px 0 rgba(0,0,0,.25)}
+#best{font-size:13px;opacity:.75;font-weight:600}
+#mute{pointer-events:auto;width:44px;height:44px;border-radius:22px;border:2px solid rgba(243,234,216,.4);background:rgba(22,50,74,.5);color:#f3ead8;font-size:16px;font-weight:700}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;padding-bottom:calc(env(safe-area-inset-bottom) + 24px);background:radial-gradient(circle at 50% 40%,rgba(255,179,71,.18),rgba(14,34,52,.85) 70%)}
+.screen h1{font-size:46px;font-weight:900;letter-spacing:-1px;line-height:1}
+.screen h1 span{color:#ffb347}
+.screen p{margin-top:14px;font-size:16px;opacity:.85;max-width:300px}
+.btn{margin-top:30px;padding:16px 38px;border-radius:30px;background:#ffb347;color:#16324a;font-weight:800;font-size:18px;box-shadow:0 6px 0 #c47a1c;animation:bob 1.6s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-4px)}}
+.hidden{display:none}
+.big{font-size:64px;font-weight:900;color:#ffb347;margin-top:8px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div><div id="score">0</div><div id="best">Best 0</div></div><button id="mute">♪</button></div>
+<!-- step: Building the title screen -->
+<div id="start" class="screen"><h1>Lantern<br><span>Drift</span></h1><p>Drag left and right to steer. Dodge rocks and logs, catch the glowing lanterns.</p><div class="btn">Tap to start</div></div>
+<div id="over" class="screen hidden"><h1>Capsized</h1><div class="big" id="final">0</div><p id="ob">Best 0</p><div class="btn">Tap to drift again</div></div>
+<script>
+// step: Folding the paper boat
+(function(){
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(window.devicePixelRatio||1,3);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);}
+addEventListener('resize',resize);resize();
+const hk=k=>{try{window.hostkit?.haptic?.(k)}catch(e){}};
+let best=0;try{best=+localStorage.getItem('ld_best')||0}catch(e){}
+let muted=false;try{muted=localStorage.getItem('ld_mute')==='1'}catch(e){}
+const $=id=>document.getElementById(id);
+const scoreEl=$('score'),bestEl=$('best'),muteBtn=$('mute');
+bestEl.textContent='Best '+best;
+function setMute(){muteBtn.textContent=muted?'✕':'♪';muteBtn.style.opacity=muted?.5:1}setMute();
+
+// audio
+let ac=null;
+function initAudio(){if(ac)return;try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){ac=null}}
+function tone(f,d,type,vol,slide){if(!ac||muted)return;try{const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.type=type||'sine';o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(slide,t+d);g.gain.setValueAtTime(vol||.15,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+d+.02)}catch(e){}}
+function chime(n){const s=[523,587,659,784,880,1047];const f=s[n%s.length];tone(f,.35,'triangle',.14);setTimeout(()=>tone(f*1.5,.3,'sine',.07),60)}
+function crash(){tone(180,.5,'sawtooth',.18,40);tone(90,.6,'square',.1,30)}
+muteBtn.addEventListener('pointerdown',e=>{e.stopPropagation();muted=!muted;try{localStorage.setItem('ld_mute',muted?'1':'0')}catch(_){}setMute();hk('selection')});
+
+// step: Carving the winding river
+// river center as function of world distance
+let seedA=Math.random()*100,seedB=Math.random()*100;
+function riverCenter(y){return W/2+Math.sin(y*0.0021+seedA)*W*0.17+Math.sin(y*0.0047+seedB)*W*0.07}
+function riverHalf(y){const base=Math.min(W*0.42,190);return base-Math.min(dist*0.0006,1)*W*0.06+Math.sin(y*0.003+seedB)*14}
+
+let state='title',dist=0,speed=0,score=0,boat,obs=[],lanterns=[],parts=[],ripples=[],shake=0,nextSpawn=0,nextLantern=0,t=0,combo=0;
+function reset(){seedA=Math.random()*100;seedB=Math.random()*100;dist=0;speed=150;score=0;combo=0;obs=[];lanterns=[];parts=[];ripples=[];nextSpawn=300;nextLantern=200;boat={x:riverCenter(0),vx:0,tx:riverCenter(0),tilt:0};scoreEl.textContent='0'}
+reset();
+const boatY=()=>H*0.72;
+// screen y -> world y: world = dist + (boatY - sy)
+const wy=sy=>dist+(boatY()-sy);
+const sy=w=>boatY()-(w-dist);
+
+// step: Scattering rocks, logs and lanterns
+function spawnObstacle(w){
+  const c=riverCenter(w),h=riverHalf(w);
+  if(Math.random()<0.45){
+    const len=60+Math.random()*50;
+    obs.push({type:'log',w,x:c+(Math.random()*2-1)*(h-len/2-10),len,r:13,ang:(Math.random()-.5)*0.6,drift:(Math.random()-.5)*20});
+  }else{
+    const r=14+Math.random()*14;
+    obs.push({type:'rock',w,x:c+(Math.random()*2-1)*(h-r-8),r,seed:Math.random()*10});
+  }
+}
+function spawnLantern(w){const c=riverCenter(w),h=riverHalf(w);lanterns.push({w,x:c+(Math.random()*2-1)*(h-30),ph:Math.random()*6})}
+
+// step: Steering with your finger
+let dragging=false,lastX=0;
+function begin(e){initAudio();if(ac&&ac.state==='suspended')ac.resume().catch(()=>{});
+  if(state==='title'||state==='over'){if(state==='over'&&performance.now()-overAt<500)return;start();return}
+  dragging=true;lastX=e.clientX}
+addEventListener('pointerdown',begin);
+addEventListener('pointermove',e=>{if(!dragging||state!=='play')return;const dx=e.clientX-lastX;lastX=e.clientX;boat.tx+=dx*1.15});
+addEventListener('pointerup',()=>dragging=false);addEventListener('pointercancel',()=>dragging=false);
+let overAt=0;
+function start(){reset();state='play';$('start').classList.add('hidden');$('over').classList.add('hidden');hk('light');tone(392,.2,'triangle',.1);setTimeout(()=>tone(523,.25,'triangle',.1),90)}
+function gameOver(){state='over';overAt=performance.now();shake=14;hk('error');crash();
+  for(let i=0;i<30;i++)parts.push({x:boat.x,y:boatY(),vx:(Math.random()-.5)*300,vy:(Math.random()-.5)*300,l:1,c:'#f3ead8',s:3+Math.random()*4});
+  if(score>best){best=score;try{localStorage.setItem('ld_best',best)}catch(e){}}
+  bestEl.textContent='Best '+best;$('final').textContent=score;$('ob').textContent=score>=best&&score>0?'New best!':'Best '+best;
+  setTimeout(()=>{if(state==='over')$('over').classList.remove('hidden')},700)}
+
+let paused=false;
+try{window.hostkit?.onPause?.(()=>{paused=true;dragging=false;try{ac&&ac.suspend()}catch(e){}})}catch(e){}
+try{window.hostkit?.onResume?.(()=>{paused=false;last=performance.now();try{ac&&ac.resume()}catch(e){}})}catch(e){}
+
+// step: Making the river flow faster
+function update(dt){
+  t+=dt;
+  if(state==='play'){
+    speed=Math.min(150+dist*0.012,460);
+    dist+=speed*dt;
+    score+=0;// lanterns score; distance adds small
+    // boat physics
+    const prevX=boat.x;boat.x+=(boat.tx-boat.x)*Math.min(1,dt*14);boat.vx=(boat.x-prevX)/dt;
+    boat.tilt+=((boat.vx||0)*0.0015-boat.tilt)*Math.min(1,dt*10);
+    // banks
+    const bw=wy(boatY()),c=riverCenter(bw),h=riverHalf(bw);
+    if(Math.abs(boat.x-c)>h-12){gameOver();return}
+    // gentle current pull keeps it forgiving
+    boat.tx+=(c-boat.tx)*dt*0.15;
+    // spawn
+    const ahead=dist+H;
+    while(nextSpawn<ahead){spawnObstacle(nextSpawn);nextSpawn+=Math.max(120,260-dist*0.008)+Math.random()*110}
+    while(nextLantern<ahead){spawnLantern(nextLantern);nextLantern+=170+Math.random()*160}
+    // collisions
+    const by=boatY();
+    for(const o of obs){
+      if(o.type==='log'){o.x+=o.drift*dt;const c2=riverCenter(o.w),h2=riverHalf(o.w);if(Math.abs(o.x-c2)>h2-o.len/2){o.drift*=-1}
+        const ca=Math.cos(o.ang),sa=Math.sin(o.ang),dx=boat.x-o.x,dy=by-sy(o.w);const lx=dx*ca+dy*sa,ly=-dx*sa+dy*ca;
+        const cx=Math.max(-o.len/2,Math.min(o.len/2,lx));if(Math.hypot(lx-cx,ly)<o.r+9){gameOver();return}}
+      else if(Math.hypot(boat.x-o.x,by-sy(o.w))<o.r+10){gameOver();return}
+    }
+    for(let i=lanterns.length-1;i>=0;i--){const l=lanterns[i];
+      if(Math.hypot(boat.x-l.x,by-sy(l.w))<30){lanterns.splice(i,1);score+=1+Math.floor(dist/4000);combo++;chime(combo);hk('light');
+        scoreEl.textContent=score;scoreEl.style.transform='scale(1.25)';setTimeout(()=>scoreEl.style.transform='',120);
+        for(let k=0;k<14;k++){const a=Math.random()*6.28,v=60+Math.random()*140;parts.push({x:l.x,y:by-20,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:1,c:'#ffb347',s:2+Math.random()*3})}}
+      else if(sy(l.w)>H+40){lanterns.splice(i,1);combo=0}}
+    obs=obs.filter(o=>sy(o.w)<H+80);
+    if(Math.random()<dt*8)ripples.push({x:boat.x+(Math.random()-.5)*14,w:wy(boatY()+16),l:1});
+  }
+  for(const p of parts){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.96;p.vy*=.96;p.l-=dt*1.4}
+  parts=parts.filter(p=>p.l>0);
+  for(const r of ripples)r.l-=dt*0.9;ripples=ripples.filter(r=>r.l>0);
+  shake*=Math.pow(0.02,dt);
+  if(state==='title'){dist+=60*dt;boat.x=riverCenter(wy(boatY()));boat.tx=boat.x}
+}
+
+// step: Painting water, banks and glow
+function draw(){
+  ctx.save();
+  if(shake>.3)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+  // banks
+  ctx.fillStyle='#0f2536';ctx.fillRect(-20,-20,W+40,H+40);
+  const step=8;
+  // water polygon
+  ctx.beginPath();
+  for(let y=-20;y<=H+20;y+=step){const w=wy(y);ctx.lineTo(riverCenter(w)-riverHalf(w),y)}
+  for(let y=H+20;y>=-20;y-=step){const w=wy(y);ctx.lineTo(riverCenter(w)+riverHalf(w),y)}
+  ctx.closePath();
+  const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#1f4a68');g.addColorStop(1,'#2a6286');ctx.fillStyle=g;ctx.fill();
+  // bank edges
+  ctx.strokeStyle='rgba(243,234,216,.22)';ctx.lineWidth=3;
+  for(const s of[-1,1]){ctx.beginPath();for(let y=-20;y<=H+20;y+=step){const w=wy(y);ctx.lineTo(riverCenter(w)+s*riverHalf(w)+Math.sin(w*.05+t*2)*1.5,y)}ctx.stroke()}
+  // reeds on banks
+  ctx.fillStyle='#1a3a4f';
+  const rs=60,r0=Math.floor(wy(H+20)/rs)*rs;
+  for(let w=r0;w<wy(-20);w+=rs){const y=sy(w),c=riverCenter(w),h=riverHalf(w),k=(w/rs)%2?1:-1;
+    const x=c+k*(h+18+((w*7)%30));ctx.beginPath();ctx.arc(x,y,10+((w*3)%9),0,6.28);ctx.fill()}
+  // current streaks
+  ctx.strokeStyle='rgba(243,234,216,.08)';ctx.lineWidth=2;
+  const ss=45,s0=Math.floor(wy(H)/ss)*ss;
+  for(let w=s0;w<wy(0);w+=ss){const y=sy(w),c=riverCenter(w),off=Math.sin(w*1.3)*riverHalf(w)*.7;ctx.beginPath();ctx.moveTo(c+off-12,y);ctx.lineTo(c+off+12,y);ctx.stroke()}
+  // ripples
+  for(const r of ripples){ctx.strokeStyle=`rgba(243,234,216,${r.l*.35})`;ctx.lineWidth=1.5;ctx.beginPath();ctx.ellipse(r.x,sy(r.w),(1-r.l)*22+4,(1-r.l)*8+2,0,0,6.28);ctx.stroke()}
+  // obstacles
+  for(const o of obs){const y=sy(o.w);if(y<-60||y>H+60)continue;
+    if(o.type==='rock'){ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(o.x+3,y+4,o.r+2,o.r*.8,0,0,6.28);ctx.fill();
+      ctx.fillStyle='#5b6b75';ctx.beginPath();for(let i=0;i<7;i++){const a=i/7*6.28,rr=o.r*(.85+.15*Math.sin(o.seed+i*2.1));ctx.lineTo(o.x+Math.cos(a)*rr,y+Math.sin(a)*rr*.85)}ctx.fill();
+      ctx.fillStyle='#8696a0';ctx.beginPath();ctx.ellipse(o.x-o.r*.25,y-o.r*.3,o.r*.4,o.r*.25,-.4,0,6.28);ctx.fill();
+      ctx.strokeStyle='rgba(243,234,216,.3)';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(o.x,y,o.r+5+Math.sin(t*3+o.seed)*2,o.r*.9+4,0,0,6.28);ctx.stroke()}
+    else{ctx.save();ctx.translate(o.x,y);ctx.rotate(o.ang);
+      ctx.fillStyle='rgba(0,0,0,.25)';ctx.fillRect(-o.len/2+3,-o.r+4,o.len,o.r*2);
+      ctx.fillStyle='#7a5234';ctx.beginPath();ctx.roundRect?ctx.roundRect(-o.len/2,-o.r,o.len,o.r*2,o.r):ctx.rect(-o.len/2,-o.r,o.len,o.r*2);ctx.fill();
+      ctx.strokeStyle='#5a3a22';ctx.lineWidth=2;for(let i=-1;i<=1;i++){ctx.beginPath();ctx.moveTo(-o.len/2+8,i*5);ctx.lineTo(o.len/2-8,i*5);ctx.stroke()}
+      ctx.fillStyle='#c8a074';ctx.beginPath();ctx.ellipse(o.len/2-2,0,5,o.r-1,0,0,6.28);ctx.fill();ctx.restore()}}
+  // lanterns
+  for(const l of lanterns){const y=sy(l.w)+Math.sin(t*2+l.ph)*3;if(y<-60||y>H+60)continue;
+    const gl=ctx.createRadialGradient(l.x,y,2,l.x,y,40);gl.addColorStop(0,'rgba(255,179,71,.55)');gl.addColorStop(1,'rgba(255,179,71,0)');ctx.fillStyle=gl;ctx.beginPath();ctx.arc(l.x,y,40,0,6.28);ctx.fill();
+    ctx.fillStyle='#ffb347';ctx.beginPath();ctx.ellipse(l.x,y,9,12,0,0,6.28);ctx.fill();
+    ctx.fillStyle='#fff3d6';ctx.beginPath();ctx.ellipse(l.x,y,4,7,0,0,6.28);ctx.fill();
+    ctx.fillStyle='#16324a';ctx.fillRect(l.x-6,y-14,12,3);ctx.fillRect(l.x-6,y+11,12,3)}
+  // boat
+  if(!(state==='over'&&performance.now()-overAt>100)){
+    const bx=boat.x,by=boatY();ctx.save();ctx.translate(bx,by+Math.sin(t*3)*1.5);ctx.rotate(boat.tilt);
+    ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(3,6,16,22,0,0,6.28);ctx.fill();
+    ctx.fillStyle='#d9cfbb';ctx.beginPath();ctx.moveTo(0,-26);ctx.lineTo(14,6);ctx.lineTo(9,18);ctx.lineTo(-9,18);ctx.lineTo(-14,6);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#f3ead8';ctx.beginPath();ctx.moveTo(0,-26);ctx.lineTo(14,6);ctx.lineTo(0,12);ctx.lineTo(-14,6);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#e6dac2';ctx.beginPath();ctx.moveTo(0,-14);ctx.lineTo(7,8);ctx.lineTo(-7,8);ctx.closePath();ctx.fill();
+    ctx.strokeStyle='rgba(22,50,74,.3)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,-26);ctx.lineTo(0,12);ctx.stroke();
+    ctx.restore()}
+  for(const p of parts){ctx.globalAlpha=Math.max(0,p.l);ctx.fillStyle=p.c;ctx.beginPath();ctx.arc(p.x,p.y,p.s,0,6.28);ctx.fill()}
+  ctx.globalAlpha=1;
+  // vignette
+  const v=ctx.createRadialGradient(W/2,H/2,H*.3,W/2,H/2,H*.75);v.addColorStop(0,'rgba(0,0,0,0)');v.addColorStop(1,'rgba(5,15,25,.45)');ctx.fillStyle=v;ctx.fillRect(0,0,W,H);
+  ctx.restore();
+}
+
+// step: Keeping the current flowing
+let last=performance.now();
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(!paused){try{update(dt);draw()}catch(e){}}requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

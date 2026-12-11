@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Pocket Groove</title>
+<!-- step: Setting the colors and layout -->
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{height:100%;background:#1d1a2b;color:#f4efe6;font-family:ui-rounded,-apple-system,system-ui,sans-serif;overflow:hidden;touch-action:manipulation}
+#app{height:100dvh;display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top) + 10px) 12px calc(env(safe-area-inset-bottom) + 12px);gap:12px;max-width:520px;margin:0 auto}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+h1{font-size:22px;font-weight:800;letter-spacing:-.5px}
+h1 span{color:#ffb347}
+.icon{min-width:44px;height:44px;border-radius:14px;border:0;background:#2b2740;color:#f4efe6;font:700 14px ui-rounded,system-ui;padding:0 12px}
+#grid{flex:1;display:flex;flex-direction:column;gap:8px;min-height:0}
+.row{flex:1;display:flex;flex-direction:column;gap:4px;min-height:0}
+.lab{font-size:12px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;opacity:.75;display:flex;justify-content:space-between}
+.cells{flex:1;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:1fr 1fr;gap:4px;min-height:0}
+.c{min-width:0;min-height:22px;border-radius:8px;background:#2b2740;border:0;transition:transform .08s,background .1s}
+.c.q{background:#352f4f}
+.c.on{background:var(--col)}
+.c.now{box-shadow:inset 0 0 0 3px #f4efe6}
+.c.hit{transform:scale(.86)}
+.controls{display:flex;flex-direction:column;gap:10px}
+.sl{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:700}
+.sl label{width:58px}
+.sl output{width:44px;text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{flex:1;min-width:0;height:44px;-webkit-appearance:none;background:transparent}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:#2b2740}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:#5fd3c4;margin-top:-10px}
+.presets{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.presets button{min-width:0;height:44px;border-radius:12px;border:0;background:#2b2740;color:#f4efe6;font:700 12px ui-rounded,system-ui}
+.presets button:active{background:#5fd3c4;color:#1d1a2b}
+#play{height:60px;border-radius:20px;border:0;background:#ffb347;color:#1d1a2b;font:800 20px ui-rounded,system-ui;transition:transform .1s}
+#play:active{transform:scale(.97)}
+#play.on{background:#5fd3c4}
+#start{position:fixed;inset:0;background:#1d1a2b;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:9;text-align:center;padding:24px}
+#start h2{font-size:44px;font-weight:900;letter-spacing:-1px}
+#start h2 span{color:#ffb347}
+#start p{opacity:.75}
+#start .go{margin-top:20px;padding:16px 34px;border-radius:20px;background:#5fd3c4;color:#1d1a2b;font-weight:800;font-size:18px}
+.dots{display:grid;grid-template-columns:repeat(8,14px);gap:5px}
+.dots i{width:14px;height:14px;border-radius:4px;background:#2b2740}
+</style>
+</head>
+<body>
+<!-- step: Building the title screen -->
+<div id="start">
+<div class="dots" id="sd"></div>
+<h2>Pocket<span>Groove</span></h2>
+<p>Tap squares to place hits, then press play.</p>
+<div class="go">Tap to start</div>
+</div>
+<div id="app">
+<header><h1>Pocket<span>Groove</span></h1>
+<div style="display:flex;gap:6px"><button class="icon" id="clr">Clear</button><button class="icon" id="mute">Sound</button></div></header>
+<div id="grid"></div>
+<div class="controls">
+<div class="sl"><label>Tempo</label><input type="range" id="bpm" min="60" max="180" step="1"><output id="bpmo"></output></div>
+<div class="sl"><label>Swing</label><input type="range" id="sw" min="0" max="60" step="1"><output id="swo"></output></div>
+<div class="presets" id="pre"></div>
+<button id="play">▶ Play</button>
+</div>
+</div>
+<script>
+// step markers continue below
+</script>
+<!-- step: Synthesizing the drums and bass -->
+<script>
+const H=window.hostkit;const hap=k=>{try{H?.haptic?.(k)}catch(e){}};
+const TR=[{n:'Kick',c:'#ffb347'},{n:'Snare',c:'#ff7a6b'},{n:'Hat',c:'#5fd3c4'},{n:'Clap',c:'#c49bff'},{n:'Bass',c:'#ffe066'}];
+let ctx=null,master=null,noiseBuf=null,muted=false;
+function initAudio(){if(ctx)return;try{ctx=new(window.AudioContext||window.webkitAudioContext)();master=ctx.createGain();master.gain.value=.8;const comp=ctx.createDynamicsCompressor();master.connect(comp);comp.connect(ctx.destination);noiseBuf=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}catch(e){ctx=null}}
+function noise(t,dur,type,freq,q,vol,env){const s=ctx.createBufferSource();s.buffer=noiseBuf;const f=ctx.createBiquadFilter();f.type=type;f.frequency.value=freq;f.Q.value=q;const g=ctx.createGain();s.connect(f);f.connect(g);g.connect(master);if(env)env(g.gain,t);else{g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur)}s.start(t);s.stop(t+dur+.05)}
+const BASSN=[0,0,0,0,0,0,0,0,0,0,3,3,5,5,7,7];
+function play(tr,t,step){if(!ctx)return;
+if(tr===0){const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.setValueAtTime(150,t);o.frequency.exponentialRampToValueAtTime(42,t+.12);g.gain.setValueAtTime(1,t);g.gain.exponentialRampToValueAtTime(.001,t+.4);o.connect(g);g.connect(master);o.start(t);o.stop(t+.45)}
+else if(tr===1){noise(t,.18,'highpass',1200,.7,.5);const o=ctx.createOscillator(),g=ctx.createGain();o.type='triangle';o.frequency.setValueAtTime(220,t);o.frequency.exponentialRampToValueAtTime(160,t+.08);g.gain.setValueAtTime(.45,t);g.gain.exponentialRampToValueAtTime(.001,t+.12);o.connect(g);g.connect(master);o.start(t);o.stop(t+.15)}
+else if(tr===2){noise(t,.05,'highpass',7500,.8,.35)}
+else if(tr===3){noise(t,.25,'bandpass',1400,1.4,0,(gn,t)=>{gn.setValueAtTime(0,t);[0,.012,.024].forEach(d=>{gn.setValueAtTime(.8,t+d);gn.exponentialRampToValueAtTime(.08,t+d+.01)});gn.setValueAtTime(.6,t+.034);gn.exponentialRampToValueAtTime(.001,t+.24)})}
+else if(tr===4){const f=55*Math.pow(2,BASSN[step%16]/12);const o=ctx.createOscillator(),fl=ctx.createBiquadFilter(),g=ctx.createGain();o.type='sawtooth';o.frequency.value=f;fl.type='lowpass';fl.Q.value=6;fl.frequency.setValueAtTime(900,t);fl.frequency.exponentialRampToValueAtTime(140,t+.2);g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(.45,t+.005);g.gain.exponentialRampToValueAtTime(.001,t+.28);o.connect(fl);fl.connect(g);g.connect(master);o.start(t);o.stop(t+.3)}}
+</script>
+<!-- step: Loading presets and your saved pattern -->
+<script>
+const P=s=>s.split('').map(c=>c==='x'?1:0);
+const PRESETS={
+Four:{bpm:122,sw:0,p:['x...x...x...x...','....x.......x...','..x...x...x...x.','............x...','x..x..x...x..x..']},
+Boom:{bpm:90,sw:30,p:['x......x..x.....','....x.......x...','x.x.x.x.x.x.x.x.','............x..x','x......x..x.....']},
+Break:{bpm:104,sw:18,p:['x.x.......x.....','....x..x.x..x..x','x.xxx.x.x.xxx.x.','....x...........','x.x.......xx....']},
+Elec:{bpm:128,sw:0,p:['x...x...x...x...','................','..x...x...x...x.','....x.......x...','.xx..xx..xx..xx.']},
+Trap:{bpm:140,sw:8,p:['x......x..x.....','........x.......','xxxxxxx.xxxx.xxx','........x.......','x......x..x.....']}};
+let st={bpm:110,sw:12,p:PRESETS.Four.p.map(P)};
+try{const s=JSON.parse(localStorage.getItem('pg1'));if(s&&Array.isArray(s.p)&&s.p.length===5)st=s}catch(e){}
+try{muted=localStorage.getItem('pgm')==='1'}catch(e){}
+const save=()=>{try{localStorage.setItem('pg1',JSON.stringify(st))}catch(e){}};
+</script>
+<!-- step: Drawing the step grid -->
+<script>
+const grid=document.getElementById('grid'),cells=[];
+TR.forEach((t,r)=>{const row=document.createElement('div');row.className='row';row.innerHTML=`<div class="lab"><span style="color:${t.c}">${t.n}</span></div>`;const cs=document.createElement('div');cs.className='cells';cells[r]=[];
+for(let i=0;i<16;i++){const b=document.createElement('button');b.className='c'+((i>>2)%2?' q':'');b.style.setProperty('--col',t.c);
+b.addEventListener('pointerdown',e=>{e.preventDefault();initAudio();st.p[r][i]^=1;render();save();hap('selection');if(st.p[r][i]&&ctx&&!muted){ctx.resume?.();play(r,ctx.currentTime+.01,i)}b.classList.add('hit');setTimeout(()=>b.classList.remove('hit'),90)});
+cs.appendChild(b);cells[r][i]=b}row.appendChild(cs);grid.appendChild(row)});
+function render(){for(let r=0;r<5;r++)for(let i=0;i<16;i++)cells[r][i].classList.toggle('on',!!st.p[r][i])}
+const sd=document.getElementById('sd');for(let i=0;i<16;i++){const d=document.createElement('i');if([0,4,8,12,2,6,10,14].includes(i))d.style.background=i%4?'#5fd3c4':'#ffb347';sd.appendChild(d)}
+</script>
+<!-- step: Wiring tempo, swing and presets -->
+<script>
+const bpm=document.getElementById('bpm'),sw=document.getElementById('sw'),bpmo=document.getElementById('bpmo'),swo=document.getElementById('swo');
+function syncCtl(){bpm.value=st.bpm;sw.value=st.sw;bpmo.textContent=st.bpm;swo.textContent=st.sw+'%'}
+bpm.oninput=()=>{st.bpm=+bpm.value;bpmo.textContent=st.bpm;save()};
+sw.oninput=()=>{st.sw=+sw.value;swo.textContent=st.sw+'%';save()};
+const pre=document.getElementById('pre');
+Object.keys(PRESETS).forEach(k=>{const b=document.createElement('button');b.textContent=k;b.onclick=()=>{const x=PRESETS[k];st={bpm:x.bpm,sw:x.sw,p:x.p.map(P)};render();syncCtl();save();hap('light')};pre.appendChild(b)});
+document.getElementById('clr').onclick=()=>{st.p=st.p.map(r=>r.map(()=>0));render();save();hap('rigid')};
+const mb=document.getElementById('mute');const syncM=()=>mb.textContent=muted?'Muted':'Sound';syncM();
+mb.onclick=()=>{muted=!muted;try{localStorage.setItem('pgm',muted?'1':'0')}catch(e){}syncM();if(master)master.gain.value=muted?0:.8;hap('light')};
+</script>
+<!-- step: Running the playback clock -->
+<script>
+let playing=false,step=0,nextT=0,timer=null,paused=false;const queue=[];
+const pb=document.getElementById('play');
+function sched(){if(!ctx)return;while(nextT<ctx.currentTime+.12){const s16=60/st.bpm/4;const off=step%2?s16*(st.sw/100)*.66:0;const t=nextT+off;
+if(!muted)for(let r=0;r<5;r++)if(st.p[r][step])play(r,t,step);queue.push({s:step,t});
+nextT+=s16;step=(step+1)%16}}
+let cur=-1;
+function frame(){if(playing&&ctx){while(queue.length&&queue[0].t<=ctx.currentTime){const q=queue.shift();setNow(q.s)}}requestAnimationFrame(frame)}
+function setNow(s){if(cur>=0)for(let r=0;r<5;r++)cells[r][cur].classList.remove('now');cur=s;if(s<0)return;for(let r=0;r<5;r++){const c=cells[r][s];c.classList.add('now');if(st.p[r][s]){c.classList.add('hit');setTimeout(()=>c.classList.remove('hit'),80)}}}
+function start(){initAudio();if(!ctx)return;try{ctx.resume?.()}catch(e){}if(master)master.gain.value=muted?0:.8;playing=true;step=0;queue.length=0;nextT=ctx.currentTime+.06;timer=setInterval(sched,25);sched();pb.textContent='■ Stop';pb.classList.add('on');hap('medium')}
+function stop(){playing=false;clearInterval(timer);timer=null;queue.length=0;setNow(-1);pb.textContent='▶ Play';pb.classList.remove('on')}
+pb.onclick=()=>{playing?(stop(),hap('soft')):start()};
+requestAnimationFrame(frame);
+</script>
+<!-- step: Handling pause and the start screen -->
+<script>
+try{H?.onPause?.(()=>{if(playing){paused=true;stop()}try{ctx?.suspend?.()}catch(e){}})}catch(e){}
+try{H?.onResume?.(()=>{try{ctx?.resume?.()}catch(e){}if(paused){paused=false;start()}})}catch(e){}
+document.getElementById('start').addEventListener('pointerdown',function(){initAudio();try{ctx?.resume?.()}catch(e){}this.style.transition='opacity .25s';this.style.opacity='0';setTimeout(()=>this.remove(),250);hap('light')});
+render();syncCtl();
+</script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "title": "Springline",
+    "tagline": "Turn the pipes, wake the fountain",
+    "kind": "game",
+    "cover": {
+      "palette": [
+        "#F3EBDD",
+        "#2F5D50",
+        "#3AA7D9"
+      ],
+      "pattern": "waves",
+      "seed": 4127
+    }
+  },
+  "prompt": "A water pipe puzzle: tap tiles to rotate pipe pieces and connect the spring to the fountain. Hand-made levels that get harder, a level picker, and a star rating for using few moves. Water visibly flows when a level is solved.",
+  "createdAt": "2026-12-11T09:12:32.844Z"
+}

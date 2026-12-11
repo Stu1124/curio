@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Lumen Lanes</title>
+<!-- step: Setting the stage colors -->
+<style>
+:root{--bg:#1b1430;--pri:#ffb347;--acc:#5fe0c8}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{width:100%;height:100dvh;overflow:hidden;background:var(--bg);color:#fff;font-family:ui-rounded,-apple-system,system-ui,sans-serif;touch-action:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#hud{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top) + 10px);display:flex;justify-content:space-between;align-items:center;padding:0 16px;pointer-events:none}
+#hud div{min-width:0}
+.big{font-size:28px;font-weight:800;color:var(--pri)}
+.sm{font-size:12px;opacity:.7;letter-spacing:1px;text-transform:uppercase}
+#mute{pointer-events:auto;width:44px;height:44px;border-radius:22px;border:2px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#fff;font-size:16px;font-weight:700}
+#screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:rgba(27,20,48,.82);gap:14px}
+#screen h1{font-size:46px;font-weight:900;color:var(--pri);letter-spacing:-1px;line-height:1}
+#screen h1 span{color:var(--acc)}
+#screen p{opacity:.85;font-size:16px;max-width:300px}
+#go{margin-top:10px;padding:16px 40px;border-radius:30px;background:var(--pri);color:var(--bg);font-weight:900;font-size:20px;border:none}
+#res{font-size:18px;line-height:1.5}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div><div class="sm">Score</div><div class="big" id="sc">0</div></div><div style="text-align:center"><div class="sm">Combo</div><div class="big" id="cb" style="color:var(--acc)">0</div></div><button id="mute">♪</button></div>
+<div id="screen"><h1>Lumen<br><span>Lanes</span></h1><p>Tap a lane as its note crosses the glowing line.</p><div id="res"></div><button id="go">Tap to start</button></div>
+<!-- step: Tuning the synthesizer -->
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('c'),cx=cv.getContext('2d');
+let W=0,H=0,D=1;
+function rs(){D=Math.min(devicePixelRatio||1,3);W=innerWidth;H=innerHeight;cv.width=W*D;cv.height=H*D;cx.setTransform(D,0,0,D,0,0)}
+addEventListener('resize',rs);rs();
+const hk=k=>{try{window.hostkit?.haptic?.(k)}catch(e){}};
+let best=0;try{best=+localStorage.getItem('ll_best')||0}catch(e){}
+let muted=false;try{muted=localStorage.getItem('ll_mute')==='1'}catch(e){}
+$('mute').textContent=muted?'×':'♪';
+let ac=null,master=null;
+function initAudio(){if(ac)return;try{ac=new(window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.gain.value=muted?0:.5;master.connect(ac.destination)}catch(e){ac=null}}
+$('mute').addEventListener('pointerdown',e=>{e.stopPropagation();muted=!muted;$('mute').textContent=muted?'×':'♪';try{localStorage.setItem('ll_mute',muted?'1':'0')}catch(e){}if(master)master.gain.value=muted?0:.5});
+function tone(t,f,dur,type,vol,att=.005){if(!ac)return;try{const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=f;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+att);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+.05)}catch(e){}}
+function kick(t){if(!ac)return;try{const o=ac.createOscillator(),g=ac.createGain();o.frequency.setValueAtTime(150,t);o.frequency.exponentialRampToValueAtTime(40,t+.15);g.gain.setValueAtTime(.9,t);g.gain.exponentialRampToValueAtTime(.001,t+.25);o.connect(g);g.connect(master);o.start(t);o.stop(t+.3)}catch(e){}}
+let nb=null;
+function hat(t,v=.15){if(!ac)return;try{if(!nb){nb=ac.createBuffer(1,ac.sampleRate*.1,ac.sampleRate);const d=nb.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();s.buffer=nb;f.type='highpass';f.frequency.value=7000;g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+.06);s.connect(f);f.connect(g);g.connect(master);s.start(t)}catch(e){}}
+function snare(t){hat(t,.3);tone(t,190,.12,'triangle',.25)}
+</script>
+<!-- step: Composing the evolving song -->
+<script>
+const BPM=112,BEAT=60/BPM,STEP=BEAT/2;
+const scale=[0,3,5,7,10,12,15,17];
+const roots=[57,53,48,55];
+const mf=m=>440*Math.pow(2,(m-69)/12);
+let rng=1;const rnd=()=>(rng=(rng*16807)%2147483647)/2147483647;
+function makeBar(bar){
+ const lvl=Math.min(6,Math.floor(bar/4));
+ const root=roots[bar%4],ev=[];
+ const dens=[.25,.35,.45,.55,.62,.7,.78][lvl];
+ let last=-1;
+ for(let s=0;s<8;s++){
+  const strong=s%2===0;
+  let p=strong?dens+.15:dens-.25;
+  if(s===0)p=1;
+  if(rnd()<p){
+   let lane=Math.floor(rnd()*3);if(lane===last&&rnd()<.6)lane=(lane+1)%3;last=lane;
+   const deg=lane*2+Math.floor(rnd()*2)+(lvl>3&&rnd()<.3?2:0);
+   ev.push({s,lane,note:root+12+scale[Math.min(7,deg)]});
+  }
+ }
+ return {root,lvl,ev};
+}
+</script>
+<!-- step: Dropping notes into the lanes -->
+<script>
+let state='title',t0=0,notes=[],bars=0,schedT=0,score=0,combo=0,maxc=0,hits={p:0,g:0,m:0},lives=10,flash=[0,0,0],parts=[],pops=[],shake=0,paused=false,endBar=48;
+const TRAVEL=1.7,PERF=.06,GOOD=.13;
+function now(){return ac?ac.currentTime-t0:performance.now()/1000-t0}
+function start(){
+ initAudio();if(ac&&ac.state==='suspended')ac.resume().catch(()=>{});
+ rng=(Date.now()%100000)+7;notes=[];bars=0;score=0;combo=0;maxc=0;hits={p:0,g:0,m:0};lives=10;parts=[];pops=[];
+ t0=(ac?ac.currentTime:performance.now()/1000)+TRAVEL+.3;schedT=0;
+ state='play';$('screen').classList.add('hide');upd();
+}
+function schedule(){
+ const n=now();
+ while(bars*8*STEP<n+TRAVEL+1&&bars<endBar){
+  const b=makeBar(bars),bs=bars*8*STEP;
+  b.ev.forEach(e=>notes.push({t:bs+e.s*STEP,lane:e.lane,f:mf(e.note),done:false}));
+  if(ac&&!paused){const T=t0+bs;
+   for(let s=0;s<8;s++){const tt=T+s*STEP;
+    if(s%4===0||(b.lvl>=2&&s===7&&bars%2))kick(tt);
+    if(b.lvl>=1&&s%4===2)snare(tt);
+    if(s%2===1||b.lvl>=3)hat(tt,s%2?.12:.06);}
+   tone(T,mf(b.root-12),8*STEP*.9,'triangle',.22,.02);
+   if(b.lvl>=2)[0,3,7].forEach(i=>tone(T,mf(b.root+i),8*STEP,'sine',.05,.3));
+   if(b.lvl>=4)for(let s=0;s<8;s+=2)tone(T+s*STEP,mf(b.root+(s%4?7:0)),STEP*.8,'square',.04);
+  }
+  bars++;
+ }
+}
+</script>
+<!-- step: Judging your taps -->
+<script>
+function laneOf(x){return Math.max(0,Math.min(2,Math.floor(x/(W/3))))}
+function lineY(){return H-Math.max(120,H*.18)-(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sb'))||0)}
+function judge(lane){
+ const n=now();let bestN=null,bd=1;
+ for(const o of notes){if(o.done||o.lane!==lane)continue;const d=Math.abs(o.t-n);if(d<bd){bd=d;bestN=o}}
+ flash[lane]=1;
+ if(bestN&&bd<=GOOD){
+  bestN.done=true;
+  const perf=bd<=PERF;combo++;maxc=Math.max(maxc,combo);
+  const mult=1+Math.floor(combo/10);
+  score+=(perf?300:120)*mult;perf?hits.p++:hits.g++;
+  if(lives<10&&perf)lives+=.25;
+  if(ac)tone(ac.currentTime,bestN.f,.35,'triangle',.28);
+  pop(lane,perf?'PERFECT':'GOOD',perf?'#5fe0c8':'#ffb347');burst(lane,perf?18:9,perf);
+  hk(perf?'medium':'light');
+  if(combo%25===0){shake=8;hk('success')}
+ }else if(ac)tone(ac.currentTime,110,.1,'sine',.1);
+ upd();
+}
+function miss(o){o.done=true;combo=0;hits.m++;lives--;pop(o.lane,'MISS','#ff5d7a');shake=5;hk('warning');upd();if(lives<=0)end(false)}
+</script>
+<!-- step: Adding sparks and screen shake -->
+<script>
+function lx(l){return W/3*(l+.5)}
+function pop(l,txt,c){pops.push({x:lx(l),y:lineY()-50,txt,c,a:1})}
+function burst(l,n,big){for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,s=(big?260:160)*(.4+Math.random());parts.push({x:lx(l),y:lineY(),vx:Math.cos(a)*s,vy:Math.sin(a)*s-80,a:1,c:big?'#5fe0c8':'#ffb347'})}if(parts.length>300)parts.splice(0,parts.length-300)}
+function upd(){$('sc').textContent=score;$('cb').textContent=combo}
+function end(won){
+ state='over';if(score>best){best=score;try{localStorage.setItem('ll_best',best)}catch(e){}}
+ hk(won?'success':'error');
+ if(ac){try{master.disconnect();master=ac.createGain();master.gain.value=muted?0:.5;master.connect(ac.destination)}catch(e){}}
+ $('screen').querySelector('p').textContent=won?'Song complete!':'The lights went out.';
+ $('res').innerHTML=`Score <b style="color:#ffb347">${score}</b> · Best ${best}<br>Perfect ${hits.p} · Good ${hits.g} · Miss ${hits.m}<br>Max combo ${maxc}`;
+ $('go').textContent='Play again';$('screen').classList.remove('hide');
+}
+</script>
+<!-- step: Painting the glowing lanes -->
+<script>
+let last=performance.now();
+function frame(ts){
+ const dt=Math.min(.05,(ts-last)/1000);last=ts;
+ if(!paused)tick(dt);draw();requestAnimationFrame(frame);
+}
+function tick(dt){
+ for(let i=0;i<3;i++)flash[i]=Math.max(0,flash[i]-dt*5);
+ shake=Math.max(0,shake-dt*30);
+ parts.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=500*dt;p.a-=dt*1.8});parts=parts.filter(p=>p.a>0);
+ pops.forEach(p=>{p.y-=40*dt;p.a-=dt*1.6});pops=pops.filter(p=>p.a>0);
+ if(state!=='play')return;
+ schedule();const n=now();
+ for(const o of notes)if(!o.done&&n-o.t>GOOD){miss(o);if(state!=='play')return}
+ notes=notes.filter(o=>!o.done||o.t>n-1);
+ if(bars>=endBar&&n>endBar*8*STEP+.5&&notes.every(o=>o.done))end(true);
+}
+function draw(){
+ cx.save();cx.fillStyle='#1b1430';cx.fillRect(0,0,W,H);
+ if(shake)cx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+ const ly=lineY(),lw=W/3,n=state==='play'?now():0;
+ const beat=state==='play'?1-((n/BEAT)%1+1)%1:0;
+ for(let i=0;i<3;i++){
+  cx.fillStyle=i%2?'rgba(255,255,255,.035)':'rgba(255,255,255,.015)';cx.fillRect(i*lw,0,lw,H);
+  if(flash[i]){const g=cx.createLinearGradient(0,ly,0,0);g.addColorStop(0,`rgba(95,224,200,${.35*flash[i]})`);g.addColorStop(1,'rgba(95,224,200,0)');cx.fillStyle=g;cx.fillRect(i*lw,0,lw,ly+40)}
+ }
+ cx.fillStyle=`rgba(255,179,71,${.5+beat*.5})`;cx.fillRect(0,ly-2-beat*2,W,4+beat*4);
+ for(let i=0;i<3;i++){cx.beginPath();cx.arc(lx(i),ly,26+flash[i]*6,0,7);cx.strokeStyle=`rgba(255,255,255,${.25+flash[i]*.6})`;cx.lineWidth=3;cx.stroke()}
+ if(state==='play'){
+  for(const o of notes){if(o.done)continue;const y=ly-(o.t-n)/TRAVEL*ly;if(y<-40||y>H+40)continue;
+   const x=lx(o.lane),r=22;
+   cx.fillStyle=o.lane===1?'#5fe0c8':'#ffb347';cx.beginPath();cx.roundRect?cx.roundRect(x-lw*.32,y-r*.6,lw*.64,r*1.2,r*.6):cx.rect(x-lw*.32,y-r*.6,lw*.64,r*1.2);cx.fill();
+   cx.fillStyle='rgba(255,255,255,.5)';cx.fillRect(x-lw*.22,y-r*.35,lw*.44,3)}
+  cx.fillStyle='rgba(255,255,255,.12)';cx.fillRect(16,ly+48,W-32,6);
+  cx.fillStyle=lives>3?'#5fe0c8':'#ff5d7a';cx.fillRect(16,ly+48,(W-32)*Math.max(0,lives)/10,6);
+  cx.fillStyle='#ffb347';cx.fillRect(0,0,W*Math.min(1,n/(endBar*8*STEP)),3);
+ }
+ parts.forEach(p=>{cx.globalAlpha=Math.max(0,p.a);cx.fillStyle=p.c;cx.fillRect(p.x-3,p.y-3,6,6)});
+ cx.textAlign='center';cx.font='800 22px ui-rounded,-apple-system,system-ui,sans-serif';
+ pops.forEach(p=>{cx.globalAlpha=Math.max(0,p.a);cx.fillStyle=p.c;cx.fillText(p.txt,p.x,p.y)});
+ cx.globalAlpha=1;cx.restore();
+}
+</script>
+<!-- step: Wiring up touch and pausing -->
+<script>
+cv.addEventListener('pointerdown',e=>{e.preventDefault();if(state==='play'&&!paused)judge(laneOf(e.clientX))});
+$('go').addEventListener('pointerdown',e=>{e.stopPropagation();hk('selection');start()});
+document.documentElement.style.setProperty('--sb','0');
+(function(){const d=document.createElement('div');d.style.cssText='position:fixed;bottom:0;height:env(safe-area-inset-bottom)';document.body.appendChild(d);const v=d.offsetHeight||0;document.documentElement.style.setProperty('--sb',v);d.remove()})();
+function pause(){if(paused)return;paused=true;try{ac&&ac.suspend()}catch(e){}if(!ac)pauseAt=performance.now()}
+let pauseAt=0;
+function resume(){if(!paused)return;paused=false;if(ac){ac.resume().catch(()=>{})}else if(pauseAt){t0+=(performance.now()-pauseAt)/1000}last=performance.now()}
+try{window.hostkit?.onPause?.(pause);window.hostkit?.onResume?.(resume)}catch(e){}
+document.addEventListener('visibilitychange',()=>document.hidden?pause():resume());
+$('res').textContent=best?'Best '+best:'';
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

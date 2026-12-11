@@ -125,8 +125,32 @@ export async function checkCurio({ file, shareUrl, outPrefix, quiet = false }) {
       await sleep(1200);
     }
 
-    // Start: tap the middle (title screens say "tap to start"), then play.
-    await page.touchscreen.tap(196, 470);
+    // Start: tap a visible "start/play" control if there is one (searching the
+    // sandboxed frame on the web player), otherwise the middle of the screen.
+    let startAt = null;
+    for (const f of page.frames()) {
+      try {
+        const r = await f.evaluate(() => {
+          const re = /\b(tap to start|start|play|begin|let'?s go|go)\b/i;
+          const els = [...document.querySelectorAll("button, [role=button], a, div, span")];
+          for (const el of els) {
+            const t = (el.innerText || "").trim();
+            if (!t || t.length > 24 || !re.test(t)) continue;
+            const b = el.getBoundingClientRect(); const cs = getComputedStyle(el);
+            if (b.width < 20 || b.height < 20 || cs.visibility === "hidden" || cs.display === "none" || +cs.opacity === 0) continue;
+            return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+          }
+          return null;
+        });
+        if (r) {
+          const fe = await f.frameElement();
+          const off = fe ? await fe.boundingBox() : null;
+          startAt = { x: r.x + (off?.x ?? 0), y: r.y + (off?.y ?? 0) };
+          break;
+        }
+      } catch {}
+    }
+    await page.touchscreen.tap(startAt?.x ?? 196, startAt?.y ?? 470);
     await sleep(500);
     const spots = [[110, 620], [290, 620], [196, 380], [120, 700], [280, 520], [196, 640]];
     for (let k = 0; k < 10; k++) {

@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Sway Tower</title>
+<!-- step: Setting the evening sky -->
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{width:100%;height:100dvh;overflow:hidden;background:#1d2b3a;font-family:ui-rounded,-apple-system,system-ui,sans-serif;color:#f6ecd9;touch-action:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#hud{position:fixed;top:calc(env(safe-area-inset-top) + 10px);left:0;right:0;display:flex;justify-content:space-between;align-items:flex-start;padding:0 18px;pointer-events:none}
+#score{font-size:56px;font-weight:800;line-height:1;text-shadow:0 3px 0 rgba(0,0,0,.25)}
+#best{font-size:14px;opacity:.75;margin-top:4px;font-weight:600}
+#mute{pointer-events:auto;width:46px;height:46px;border-radius:23px;border:2px solid rgba(246,236,217,.35);background:rgba(0,0,0,.18);color:#f6ecd9;font-size:15px;font-weight:700;font-family:inherit}
+#combo{position:fixed;left:0;right:0;top:38%;text-align:center;font-size:26px;font-weight:800;color:#f2b544;opacity:0;transition:opacity .3s,transform .3s;pointer-events:none}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(18,28,40,.72);text-align:center;padding:24px}
+.screen h1{font-size:54px;font-weight:900;color:#f2b544;letter-spacing:-1px;line-height:1}
+.screen p{font-size:17px;opacity:.85;max-width:300px}
+.btn{margin-top:10px;padding:16px 36px;border-radius:30px;background:#e8604c;color:#fff;font-weight:800;font-size:19px;box-shadow:0 5px 0 #a83c2c}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div><div id="score">0</div><div id="best">Best 0</div></div><button id="mute">♪ on</button></div>
+<div id="combo"></div>
+<!-- step: Building the title and game-over screens -->
+<div id="start" class="screen"><h1>Sway<br>Tower</h1><p>Tap anywhere to drop the swinging block. Overhang gets sliced. Perfect drops grow.</p><div class="btn">Tap to start</div></div>
+<div id="over" class="screen hidden"><h1 id="ovt">12</h1><p id="ovb">Best 0</p><div class="btn">Build again</div></div>
+<script>
+(function(){
+const H=window.hostkit;const hap=k=>{try{H?.haptic?.(k)}catch(e){}};
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W=0,Ht=0,dpr=1;
+function resize(){dpr=Math.min(window.devicePixelRatio||1,3);W=innerWidth;Ht=innerHeight;cv.width=W*dpr;cv.height=Ht*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+let best=0;try{best=+localStorage.getItem('swtB')||0}catch(e){}
+let muted=false;try{muted=localStorage.getItem('swtM')==='1'}catch(e){}
+const $=id=>document.getElementById(id);
+const scoreEl=$('score'),bestEl=$('best'),muteB=$('mute'),comboEl=$('combo');
+bestEl.textContent='Best '+best;muteB.textContent=muted?'♪ off':'♪ on';
+
+// <!-- step: Tuning the clink and chime sounds -->
+let ac=null;
+function initAudio(){if(ac)return;try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){ac=null}}
+function tone(f,d,type,vol,slide){if(!ac||muted)return;try{const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.type=type||'sine';o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(slide,t+d);g.gain.setValueAtTime(vol||.2,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+d+.02)}catch(e){}}
+muteB.addEventListener('pointerdown',e=>{e.stopPropagation();muted=!muted;muteB.textContent=muted?'♪ off':'♪ on';try{localStorage.setItem('swtM',muted?'1':'0')}catch(_){}});
+
+// <!-- step: Hanging the block on its rope -->
+const BH=30,BASEW=0.5;
+let state='title',blocks=[],cur=null,falling=[],pieces=[],parts=[],score=0,combo=0,cam=0,camT=0,shake=0,t0=0,paused=false,hue=0;
+const cols=['#f2b544','#e8604c','#f6ecd9','#7fb7a4','#e88f4c'];
+function colorFor(i){return cols[i%cols.length]}
+function reset(){
+  blocks=[{x:W/2,w:W*BASEW,y:0,c:'#3c5168'}];
+  falling=[];pieces=[];parts=[];score=0;combo=0;cam=0;camT=0;spawn();scoreEl.textContent='0';
+}
+function spawn(){
+  const top=blocks[blocks.length-1];
+  cur={w:top.w,ang:0,t:Math.random()*Math.PI*2,c:colorFor(blocks.length),speed:1.6+Math.min(score*0.045,1.6),amp:0.55+Math.min(score*0.006,0.2)};
+}
+function ropeTop(){return {x:W/2,y:-cam+ (Ht*0.0)}}
+function curPos(){
+  const L=Ht*0.22;const a=Math.sin(cur.t)*cur.amp;
+  const topY=towerTopWorld()+Ht*0.42;
+  return {x:W/2+Math.sin(a)*L*1.4,y:topY-Math.cos(a)*L*0.15,a:a,ax:W/2,ay:topY+L};
+}
+function towerTopWorld(){return blocks.length*BH}
+
+// <!-- step: Slicing overhangs and rewarding perfect drops -->
+function drop(){
+  if(!cur)return;const p=curPos();
+  falling.push({x:p.x,y:p.y,vy:0,w:cur.w,c:cur.c});cur=null;tone(300,.08,'triangle',.08);
+}
+function land(f){
+  const top=blocks[blocks.length-1];
+  const l1=f.x-f.w/2,r1=f.x+f.w/2,l2=top.x-top.w/2,r2=top.x+top.w/2;
+  const L=Math.max(l1,l2),R=Math.min(r1,r2),ov=R-L;
+  const yW=blocks.length*BH;
+  if(ov<=0){pieces.push({x:f.x,y:yW,w:f.w,c:f.c,vx:(f.x>top.x?1:-1)*60,vy:0,r:0,vr:(f.x>top.x?2:-2)});gameOver();return}
+  let nx=(L+R)/2,nw=ov;
+  if(Math.abs(f.x-top.x)<5){
+    combo++;nx=top.x;nw=Math.min(top.w+(combo>=2?Math.min(combo*2,10):0),W*0.85);
+    tone(520+combo*60,.25,'sine',.18);tone(780+combo*90,.3,'sine',.08);hap(combo>2?'success':'rigid');
+    burst(nx,yW+BH/2,'#fff',14+combo*2);
+    if(combo>=2){comboEl.textContent='Perfect ×'+combo;comboEl.style.opacity=1;comboEl.style.transform='scale(1.1)';clearTimeout(comboEl._t);comboEl._t=setTimeout(()=>{comboEl.style.opacity=0;comboEl.style.transform='scale(1)'},700)}
+  }else{
+    combo=0;
+    const cutL=l1<L?{a:l1,b:L}:null,cutR=r1>R?{a:R,b:r1}:null;
+    [cutL,cutR].forEach((c,i)=>{if(c&&c.b-c.a>0.5)pieces.push({x:(c.a+c.b)/2,y:yW,w:c.b-c.a,c:f.c,vx:(i?1:-1)*(40+Math.random()*40),vy:0,r:0,vr:(i?1:-1)*(1+Math.random()*2)})});
+    tone(180,.15,'square',.07,120);hap('light');burst(nx,yW,f.c,6);
+    if(nw<W*0.25)shake=Math.max(shake,4);
+  }
+  blocks.push({x:nx,w:nw,y:yW,c:f.c});
+  score++;scoreEl.textContent=score;
+  camT=Math.max(0,blocks.length*BH-Ht*0.35);
+  spawn();
+}
+function burst(x,y,c,n){for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,s=40+Math.random()*160;parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s+80,l:.6+Math.random()*.4,c})}}
+function gameOver(){
+  state='over';shake=14;hap('error');tone(160,.6,'sawtooth',.12,50);
+  if(score>best){best=score;try{localStorage.setItem('swtB',best)}catch(e){}}
+  bestEl.textContent='Best '+best;
+  setTimeout(()=>{if(state==='over'){$('ovt').textContent=score;$('ovb').textContent=(score>=best&&score>0?'New best! ':'Best ')+best;$('over').classList.remove('hidden')}},900);
+}
+
+// <!-- step: Handling your taps -->
+addEventListener('pointerdown',e=>{
+  initAudio();if(ac&&ac.state==='suspended')ac.resume().catch(()=>{});
+  if(state==='title'){$('start').classList.add('hidden');state='play';reset();hap('medium');return}
+  if(state==='over'){if($('over').classList.contains('hidden'))return;$('over').classList.add('hidden');state='play';reset();hap('medium');return}
+  if(state==='play'&&cur&&falling.length===0)drop();
+});
+try{H?.onPause?.(()=>{paused=true;try{ac&&ac.suspend()}catch(e){}});H?.onResume?.(()=>{paused=false;t0=0;try{ac&&ac.resume()}catch(e){}})}catch(e){}
+
+// <!-- step: Painting the tower and skyline -->
+function sy(yW){return Ht-60-(yW-cam)} // world y up -> screen
+function drawBlock(x,yW,w,c,rot){
+  const s=sy(yW)-BH;ctx.save();ctx.translate(x,s+BH/2);if(rot)ctx.rotate(rot);
+  ctx.fillStyle=c;ctx.fillRect(-w/2,-BH/2,w,BH);
+  ctx.fillStyle='rgba(255,255,255,.22)';ctx.fillRect(-w/2,-BH/2,w,4);
+  ctx.fillStyle='rgba(0,0,0,.18)';ctx.fillRect(-w/2,BH/2-5,w,5);
+  ctx.restore();
+}
+function draw(){
+  const g=ctx.createLinearGradient(0,0,0,Ht);const k=Math.min(cam/3000,1);
+  g.addColorStop(0,`rgb(${29-k*15},${43-k*20},${58-k*15})`);g.addColorStop(1,`rgb(${60-k*30},${70-k*35},${88-k*30})`);
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,Ht);
+  ctx.save();
+  if(shake>0)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+  // stars by height
+  ctx.fillStyle='rgba(246,236,217,.5)';
+  for(let i=0;i<40;i++){const x=(i*97.3)%W,y=((i*173.1+cam*0.3)%(Ht+20))-10;ctx.fillRect(x,y,2,2)}
+  // distant skyline
+  ctx.fillStyle='rgba(15,24,34,.6)';
+  for(let i=0;i<9;i++){const bw=W/8,h=60+((i*53)%90);ctx.fillRect(i*bw-10,sy(0)-h+cam*0.6-cam,bw-6,h+400)}
+  ctx.fillStyle='#14202c';ctx.fillRect(0,sy(0),W,Ht);
+  for(let i=0;i<blocks.length;i++){const b=blocks[i];if(sy(b.y)<-BH||sy(b.y)-BH>Ht)continue;drawBlock(b.x,b.y,b.w,b.c)}
+  pieces.forEach(p=>drawBlock(p.x,p.y,p.w,p.c,p.r));
+  falling.forEach(f=>drawBlock(f.x,f.y,f.w,f.c));
+  if(cur&&state==='play'){const p=curPos();
+    ctx.strokeStyle='rgba(246,236,217,.7)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(p.ax,sy(p.ay));ctx.lineTo(p.x,sy(p.y)-BH);ctx.stroke();
+    ctx.fillStyle='#f6ecd9';ctx.beginPath();ctx.arc(p.ax,sy(p.ay),5,0,7);ctx.fill();
+    drawBlock(p.x,p.y,cur.w,cur.c,0);}
+  parts.forEach(q=>{ctx.globalAlpha=Math.max(0,q.l);ctx.fillStyle=q.c;ctx.fillRect(q.x-2,sy(q.y)-2,4,4)});ctx.globalAlpha=1;
+  ctx.restore();
+}
+
+// <!-- step: Running the physics and camera -->
+function loop(t){
+  requestAnimationFrame(loop);
+  if(paused){t0=t;return}
+  const dt=Math.min((t-(t0||t))/1000,0.05);t0=t;
+  if(state==='title'&&blocks.length===0){blocks=[{x:W/2,w:W*BASEW,y:0,c:'#3c5168'}]}
+  if(cur)cur.t+=dt*cur.speed;
+  for(let i=falling.length-1;i>=0;i--){const f=falling[i];f.vy+=1800*dt;f.y-=f.vy*dt;const ty=blocks.length*BH;if(f.y<=ty){falling.splice(i,1);f.y=ty;land(f)}}
+  for(let i=pieces.length-1;i>=0;i--){const p=pieces[i];p.vy+=1400*dt;p.y-=p.vy*dt;p.x+=p.vx*dt;p.r+=p.vr*dt;if(sy(p.y)>Ht+100)pieces.splice(i,1)}
+  for(let i=parts.length-1;i>=0;i--){const q=parts[i];q.vy-=500*dt;q.x+=q.vx*dt;q.y+=q.vy*dt;q.l-=dt*1.4;if(q.l<=0)parts.splice(i,1)}
+  if(state==='over')camT=Math.max(0,camT-0);
+  cam+=(camT-cam)*Math.min(1,dt*5);
+  shake=Math.max(0,shake-dt*30);
+  draw();
+}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "title": "Pocket Groove",
+    "tagline": "Sixteen steps, five voices, your beat",
+    "kind": "toy",
+    "cover": {
+      "palette": [
+        "#1D1A2B",
+        "#FFB347",
+        "#5FD3C4"
+      ],
+      "pattern": "blocks",
+      "seed": 4127
+    }
+  },
+  "prompt": "A pocket drum machine: a 16-step sequencer with kick, snare, closed hat, clap and a bass note, all synthesized. Tap cells to toggle them, a play/stop button, tempo and swing controls, and a few preset patterns. The pattern is saved.",
+  "createdAt": "2026-12-11T09:15:36.342Z"
+}

@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "title": "Sway Tower",
+    "tagline": "Drop swinging blocks, build impossibly high",
+    "kind": "game",
+    "cover": {
+      "palette": [
+        "#1D2B3A",
+        "#F2B544",
+        "#E8604C"
+      ],
+      "pattern": "stripes",
+      "seed": 4127
+    }
+  },
+  "prompt": "Stack the swinging blocks: a block swings from a rope at the top, tap to drop it onto the tower. Any overhang gets sliced off and falls away, perfect drops grow a combo and widen the block slightly. See how tall you can build.",
+  "createdAt": "2026-12-11T09:13:31.933Z"
+}

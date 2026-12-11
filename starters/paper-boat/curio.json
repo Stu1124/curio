@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "title": "Lantern Drift",
+    "tagline": "Steer a paper boat down a winding river",
+    "kind": "game",
+    "cover": {
+      "palette": [
+        "#16324A",
+        "#F3EAD8",
+        "#FFB347"
+      ],
+      "pattern": "waves",
+      "seed": 4172
+    }
+  },
+  "prompt": "A paper boat drifting down a winding river. Drag left and right to steer around rocks and floating logs, and collect glowing lanterns for points. The river slowly speeds up.",
+  "createdAt": "2026-12-11T09:10:25.241Z"
+}

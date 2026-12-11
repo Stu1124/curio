@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "title": "Table Night",
+    "tagline": "Roll dice and keep everyone's score",
+    "kind": "tool",
+    "cover": {
+      "palette": [
+        "#1F2A24",
+        "#E8C872",
+        "#D9623B"
+      ],
+      "pattern": "dots",
+      "seed": 4127
+    }
+  },
+  "prompt": "A board-game-night helper: roll any mix of dice from d4 to d20 with a satisfying tumble, and keep score for up to 6 players with big plus and minus buttons, a round history, and undo. Everything is saved between sessions.",
+  "createdAt": "2026-12-11T09:17:06.977Z"
+}

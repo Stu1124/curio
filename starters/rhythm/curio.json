@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "title": "Lumen Lanes",
+    "tagline": "Tap three lanes to a living song",
+    "kind": "game",
+    "cover": {
+      "palette": [
+        "#1B1430",
+        "#FFB347",
+        "#5FE0C8"
+      ],
+      "pattern": "stripes",
+      "seed": 4127
+    }
+  },
+  "prompt": "A 3-lane rhythm tapper with its own generated music: notes fall down three lanes in time with a synthesized beat and melody. Tap a lane when its note hits the line. Perfect / good / miss timing, a combo meter, and a song that gets busier as you go.",
+  "createdAt": "2026-12-11T09:14:38.561Z"
+}
