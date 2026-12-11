@@ -1,0 +1,123 @@
+name: Curio
+options:
+  bundleIdPrefix: com.aristu
+  deploymentTarget:
+    iOS: "18.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+  postGenCommand: ./scripts/postgen.sh
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    DEVELOPMENT_TEAM: PFKFL7U549
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEAD_CODE_STRIPPING: YES
+  configs:
+    Debug:
+      CURIO_API_BASE: "http:/$()/localhost:8787"
+    Release:
+      CURIO_API_BASE: "https:/$()/api.curio.invalid"
+
+targets:
+  Curio:
+    type: application
+    platform: iOS
+    sources:
+      - path: Curio
+        excludes:
+          - "**/.DS_Store"
+          - "Resources/Curio.storekit"
+          - "Resources/Fonts/OFL.txt"
+      - path: Curio/Resources/Curio.storekit
+        buildPhase: none
+      - path: ../../shared/cover/cover.js
+        buildPhase: resources
+        group: Curio/Cover
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aristu.curio
+        PRODUCT_NAME: Curio
+        INFOPLIST_FILE: Curio/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+    postCompileScripts:
+      - name: Bundle starters
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          DEST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+          mkdir -p "$DEST/Starters"
+          STARTERS="${SRCROOT}/../../starters"
+          if [ -d "$STARTERS" ]; then
+            rsync -a --delete --exclude '.*' "$STARTERS/" "$DEST/Starters/"
+          fi
+          if [ "${CONFIGURATION}" = "Debug" ]; then
+            mkdir -p "$DEST/DevFixtures"
+            rsync -a --delete --exclude '.*' "${SRCROOT}/../../dev-fixtures/" "$DEST/DevFixtures/"
+          else
+            rm -rf "$DEST/DevFixtures"
+          fi
+
+  CurioTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: CurioTests
+      - path: ../../shared/cover/fixtures.json
+        buildPhase: resources
+        group: CurioTests
+    dependencies:
+      - target: Curio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aristu.curio.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Curio.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Curio"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+  CurioUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: CurioUITests
+    dependencies:
+      - target: Curio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aristu.curio.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Curio
+
+schemes:
+  Curio:
+    build:
+      targets:
+        Curio: all
+        CurioTests: [test]
+        CurioUITests: [test]
+    run:
+      config: Debug
+      storeKitConfiguration: Curio/Resources/Curio.storekit
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - name: CurioTests
+          parallelizable: false
+        - name: CurioUITests
+          parallelizable: false
+    profile:
+      config: Release
+    archive:
+      config: Release
