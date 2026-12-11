@@ -76,6 +76,8 @@ export class JobCore {
   /** the in-memory run; null after a restart */
   running: Promise<void> | null = null;
   private abort: AbortController | null = null;
+  /** set once a successful outcome is being charged and stored */
+  private landing = false;
   private now: () => number;
 
   constructor(private storage: JobStorage, private deps: JobDeps) {
@@ -135,6 +137,8 @@ export class JobCore {
 
   /** Record an event: broadcast live, persist (except progress). */
   emit: Emit = (name, data) => {
+    // A cancelled/failed run may still be unwinding; nothing it says after the end is recorded.
+    if (this.record && this.record.status !== "running") return;
     if (name === "progress") {
       this.lastProgress = data;
       this.broadcast(sseEvent(name, data));
@@ -176,24 +180,28 @@ export class JobCore {
       console.log(`[job] run threw: ${(e as Error)?.message}`);
       outcome = { ok: false, code: "upstream", message: "Something went wrong while building. Try again.", usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } };
     }
-    if (this.record?.status !== "running") return; // already failed by the watchdog
-    if (outcome.ok) {
-      try {
-        await this.deps.charge(this.record);
-        this.record.charged = true;
-      } catch (e) {
-        console.log(`[job] quota charge failed: ${(e as Error).message}`);
+    if (this.record?.status === "running") {
+      if (outcome.ok) {
+        // From here on the result is landing: cancel() refuses, so a job is never both
+        // charged and reported cancelled.
+        this.landing = true;
+        try {
+          await this.deps.charge(this.record);
+          this.record.charged = true;
+        } catch (e) {
+          console.log(`[job] quota charge failed: ${(e as Error).message}`);
+        }
+        this.finish("done", outcome.done);
+      } else {
+        this.finish("error", { code: outcome.code, message: outcome.message });
       }
-      this.finish("done", outcome.done);
-    } else {
-      this.finish("error", { code: outcome.code, message: outcome.message });
-    }
+    } // else: already failed by the watchdog or cancelled — never charged.
     await this.writes;
     this.running = null;
   }
 
   private finish(status: "done" | "error", data: unknown): void {
-    if (!this.record) return;
+    if (!this.record || this.record.status !== "running") return;
     this.emit(status, data);
     this.record.status = status;
     this.record.finishedAt = this.now();
@@ -203,8 +211,26 @@ export class JobCore {
   }
 
   fail(code: ErrorCode, message: string): void {
+    if (this.record?.status !== "running") return;
     this.abort?.abort();
     this.finish("error", { code, message });
+  }
+
+  /**
+   * Stop a running job at the owner's request: abort the model stream and end the job with
+   * `error {code:"cancelled"}`. Never charged. Returns the job's status afterwards, or null when
+   * there is no such job for this device. A job that already finished (or is landing its result)
+   * is left alone.
+   */
+  async cancel(deviceId: string): Promise<JobRecord["status"] | null> {
+    await this.load();
+    const rec = this.record;
+    if (!rec || rec.deviceId !== deviceId) return null;
+    if (rec.status === "running" && !this.landing) {
+      this.fail("cancelled", "Stopped.");
+      await this.writes;
+    }
+    return this.record?.status ?? null;
   }
 
   async input(): Promise<JobInput | null> {

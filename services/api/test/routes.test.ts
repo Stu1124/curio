@@ -77,6 +77,60 @@ describe("HTTP routes", () => {
     expect(unknown.status).toBe(404);
   });
 
+  it("POST /v1/jobs/:id/cancel aborts the run, ends it with error cancelled, and charges nothing", async () => {
+    let open!: () => void;
+    const g = new Promise<void>((r) => (open = r));
+    const { e, JOB, model } = env([{ text: SAMPLE_OUTPUT, gate: g }, { text: SAMPLE_OUTPUT }]);
+    const res = await app.fetch(post("/v1/make", { prompt: "boat" }), e);
+    const live = res.body!.getReader();
+    // read until the first step so the run is mid-stream
+    const dec = new TextDecoder();
+    let seen = "";
+    while (!seen.includes("event: step")) seen += dec.decode((await live.read()).value, { stream: true });
+    const id = parseSse(seen.slice(0, seen.indexOf("\n\n") + 2))[0]!.data.id as string;
+    const cancelUrl = `https://api.test/v1/jobs/${id}/cancel`;
+
+    // only the owner can cancel
+    const other = await app.fetch(new Request(cancelUrl, { method: "POST", headers: { "x-curio-device": "someone-else-0001" } }), e);
+    expect(other.status).toBe(404);
+    expect((await app.fetch(new Request(`https://api.test/v1/jobs/${"f".repeat(64)}/cancel`, { method: "POST", headers: DEV }), e)).status).toBe(404);
+
+    const cancelled = await app.fetch(new Request(cancelUrl, { method: "POST", headers: DEV }), e);
+    expect(cancelled.status).toBe(200);
+    expect(await cancelled.json()).toEqual({ ok: true, status: "error" });
+
+    // the live stream ends with error{cancelled}
+    let rest = seen;
+    for (;;) {
+      const { value, done } = await live.read();
+      if (done) break;
+      rest += dec.decode(value, { stream: true });
+    }
+    expect(parseSse(rest).at(-1)).toEqual({ event: "error", data: { code: "cancelled", message: "Stopped." } });
+
+    // the model call saw the abort; let the scripted turn finish anyway, it must not land or charge
+    expect(model.calls).toHaveLength(1);
+    open();
+    const obj = JOB.objects.get(id)!;
+    await obj.core.running;
+    expect(obj.core.record).toMatchObject({ status: "error", charged: false });
+    const account = await (await app.fetch(new Request("https://api.test/v1/account", { headers: DEV }), e)).json();
+    expect(account).toMatchObject({ makesLeft: 1 });
+
+    // replay ends in cancelled, never done; a second cancel is a no-op
+    const replay = parseSse(await (await app.fetch(new Request(`https://api.test/v1/jobs/${id}`, { headers: DEV }), e)).text());
+    expect(replay.at(-1)!.data.code).toBe("cancelled");
+    expect(replay.some((x) => x.event === "done")).toBe(false);
+    expect(await (await app.fetch(new Request(cancelUrl, { method: "POST", headers: DEV }), e)).json()).toEqual({ ok: true, status: "error" });
+
+    // a finished job can't be cancelled after the fact
+    const res2 = await app.fetch(post("/v1/make", { prompt: "boat again" }), e);
+    const done = parseSse(await res2.text());
+    expect(done.at(-1)!.event).toBe("done");
+    const after = await app.fetch(new Request(`https://api.test/v1/jobs/${done[0]!.data.id}/cancel`, { method: "POST", headers: DEV }), e);
+    expect(await after.json()).toEqual({ ok: true, status: "done" });
+  });
+
   it("debug tier header is ignored unless ALLOW_DEBUG_TIER=true", async () => {
     const off = env([]);
     const a = (await (await app.fetch(new Request("https://api.test/v1/account", { headers: { ...DEV, "x-curio-debug-tier": "pro" } }), off.e)).json()) as { tier: string };

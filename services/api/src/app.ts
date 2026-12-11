@@ -21,6 +21,7 @@ const ERROR_STATUS: Record<ErrorCode, number> = {
   refused: 422,
   too_large: 413,
   upstream: 502,
+  cancelled: 409,
 };
 
 function jsonError(c: C, code: ErrorCode, message: string, extra: Record<string, unknown> = {}) {
@@ -151,6 +152,26 @@ export function createApp() {
     )) as unknown as Response;
     if (res.status === 404) return sseErrorResponse(404, "bad_request", "No such job.");
     return res;
+  });
+
+  // Stops a running job: the model stream is aborted, the job ends with error "cancelled",
+  // and no quota is charged. Already-finished jobs are left as they are (status says which).
+  app.post("/v1/jobs/:id/cancel", async (c) => {
+    const dev = device(c);
+    if (!dev) return jsonError(c, "bad_request", "Missing or invalid x-curio-device header.");
+    const id = c.req.param("id");
+    let stubId;
+    try {
+      if (!JOB_ID_RE.test(id)) throw new Error("bad id");
+      stubId = c.env.JOB.idFromString(id);
+    } catch {
+      return c.json({ error: { code: "bad_request", message: "No such job." } }, 404);
+    }
+    const res = (await c.env.JOB.get(stubId).fetch(`https://job/cancel?device=${encodeURIComponent(dev)}`, {
+      method: "POST",
+    })) as unknown as Response;
+    if (res.status === 404) return c.json({ error: { code: "bad_request", message: "No such job." } }, 404);
+    return c.json((await res.json()) as Record<string, unknown>);
   });
 
   app.post("/v1/share", async (c) => {

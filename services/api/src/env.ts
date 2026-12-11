@@ -77,4 +77,4 @@ export const LIMITS = {
   historyItemChars: 1000,
 };
 
-export type ErrorCode = "paywall" | "quota" | "refused" | "bad_request" | "upstream" | "too_large";
+export type ErrorCode = "paywall" | "quota" | "refused" | "bad_request" | "upstream" | "too_large" | "cancelled";

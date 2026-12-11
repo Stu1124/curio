@@ -23,6 +23,7 @@ export function jobRunner(getClient: () => ModelClient, cfg: Config): JobDeps["r
 /** Internal routes:
  *  POST /start   body StartBody   -> SSE stream (job, status, meta, step, progress, done|error)
  *  GET  /events?device=…           -> SSE replay + live
+ *  POST /cancel?device=…           -> {ok, status}: aborts a running job (error "cancelled", no charge)
  */
 export async function handleJobFetch(core: JobCore, req: Request): Promise<Response> {
   const url = new URL(req.url);
@@ -38,6 +39,11 @@ export async function handleJobFetch(core: JobCore, req: Request): Promise<Respo
       return Response.json({ error: { code: "bad_request", message: "No such job." } }, { status: 404 });
     }
     return new Response(core.subscribe(), { headers: SSE_HEADERS });
+  }
+  if (req.method === "POST" && url.pathname === "/cancel") {
+    const status = await core.cancel(url.searchParams.get("device") ?? "");
+    if (!status) return Response.json({ error: { code: "bad_request", message: "No such job." } }, { status: 404 });
+    return Response.json({ ok: true, status });
   }
   return new Response("not found", { status: 404 });
 }
