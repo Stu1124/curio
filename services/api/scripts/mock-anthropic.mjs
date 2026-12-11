@@ -6,6 +6,9 @@
 import http from "node:http";
 
 const port = Number(process.argv[2] || 8790);
+// Optional: how long a make streams, in seconds (default 6). Use ~150 to test
+// a job surviving a long backgrounded client.
+const makeSeconds = Number(process.argv[3] || 6);
 
 const GAME = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -74,7 +77,7 @@ http
     const step = Math.ceil(text.length / n);
     for (let i = 0; i < text.length; i += step) {
       sse(res, { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: text.slice(i, i + step) } });
-      await new Promise((r) => setTimeout(r, isChange ? 50 : 150));
+      await new Promise((r) => setTimeout(r, isChange ? 50 : (makeSeconds * 1000) / n));
     }
     sse(res, { type: "content_block_stop", index: 0 });
     sse(res, { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { input_tokens: 3000, output_tokens: Math.ceil(text.length / 4) } });

@@ -5,7 +5,10 @@
 //   npm run live -- --steps make              just the make
 //   npm run live -- --steps change --html out/make.html   change a saved result
 //   npm run live -- --steps resume
-//   options: --base http://127.0.0.1:8787  --out <dir>  --prompt "…"  --instruction "…"
+//   options: --base http://127.0.0.1:8787  --out <dir>  --prompt "…"  --instruction "…"  --wait <s>
+//   free plumbing run: node scripts/mock-anthropic.mjs 8790 &
+//     npx wrangler dev --port 8788 --var ANTHROPIC_BASE_URL:http://127.0.0.1:8790 --persist-to /tmp/curio-mock
+//     node scripts/live.mjs --base http://127.0.0.1:8788
 //
 // Prints events compactly (never the HTML) and saves results + event logs to --out.
 
@@ -27,6 +30,7 @@ const PROMPT = opt(
 );
 const INSTRUCTION = opt("instruction", "make the boat 20% faster and add a combo counter");
 const DEVICE = opt("device", "live-test-device-0001");
+const WAIT_S = Number(opt("wait", "5")); // resume step: seconds with no client connected
 fs.mkdirSync(OUT, { recursive: true });
 
 // Opus 5.5: $4 / $20 per MTok; cache write 1.25x, cache read $0.20.
@@ -134,6 +138,11 @@ async function stepChange(input) {
   const count = (s) => (s.match(/combo/gi) || []).length;
   console.log(`  mode=${done.data.mode} · document changed: ${changed} · "combo" mentions ${count(input.html)} → ${count(done.data.html)} · size ${input.html.length} → ${done.data.html.length} · total ${(r.total / 1000).toFixed(1)}s`);
   if (!changed) throw new Error("change returned an identical document");
+  console.log(
+    done.data.mode === "patch"
+      ? "  PASS: patch applied on the first try"
+      : `  FALLBACK: patch did not apply; result came from a ${done.data.mode === "patch-then-full" ? "full-document retry" : "full document"}`,
+  );
   return { usage: done.data.usage, mode: done.data.mode, total: r.total };
 }
 
@@ -150,8 +159,8 @@ async function stepResume() {
   const first = await consume(res, "resume/1", { stopWhen: (e) => e.event === "step", controller });
   const id = first.events.find((e) => e.event === "job")?.data.id;
   if (!id) throw new Error("no job id");
-  console.log(`  client disconnected after ${first.events.length} events; waiting 5s with no client…`);
-  await new Promise((r) => setTimeout(r, 5000));
+  console.log(`  client disconnected after ${first.events.length} events; waiting ${WAIT_S}s with no client…`);
+  await new Promise((r) => setTimeout(r, WAIT_S * 1000));
   const res2 = await fetch(`${BASE}/v1/jobs/${id}`, { headers });
   if (res2.status !== 200) throw new Error(`resume → HTTP ${res2.status}`);
   const second = await consume(res2, "resume/2");
