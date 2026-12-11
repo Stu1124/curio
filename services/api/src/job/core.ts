@@ -232,7 +232,10 @@ export class JobCore {
     const rec = this.record;
     if (!rec || rec.deviceId !== deviceId) return null;
     if (rec.status === "running" && !this.landing) {
-      this.fail("cancelled", "Stopped.");
+      // After a restart `landing` is gone; a kept result means it was (or may have been) charged.
+      const result = this.running ? null : await this.getBig<unknown>("result");
+      if (result) this.finish("done", result);
+      else this.fail("cancelled", "Stopped.");
       await this.writes;
     }
     return this.record?.status ?? null;

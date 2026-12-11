@@ -385,6 +385,72 @@ final class JobRunnerTests: XCTestCase {
         XCTAssertEqual(store.yours.count, 1)
     }
 
+    /// A cancelled change that the server finished anyway becomes the next take, based on the take
+    /// it started from (so Undo can go back).
+    @MainActor func testCancelledChangeThatFinishedLandsAsTake() async throws {
+        let (runner, store, _) = makeRunner()
+        let c = try store.add(meta: CurioMeta(title: "T", tagline: "", kind: .game, cover: .placeholder),
+                              html: "<!DOCTYPE html><html><body>v1</body></html>", prompt: "p")
+        MockURLProtocol.handler = { req, _ in
+            if req.url?.path == "/v1/jobs/job-ch/cancel" { return .init(body: #"{"ok":true,"status":"done"}"#, contentType: "application/json") }
+            if req.url?.path == "/v1/jobs/job-ch" {
+                return .init(body: Self.makeStream(jobID: "job-ch", html: "<!DOCTYPE html><html><body>v2</body></html>"))
+            }
+            return .init(body: Self.sse([("job", #"{"id":"job-ch"}"#), ("status", #"{"phase":"writing"}"#)]), chunkSize: 64)
+        }
+        var recovered: [JobRunner.State] = []
+        runner.onRecovered = { recovered.append($0) }
+        XCTAssertTrue(runner.startChange(curioID: c.id, instruction: "faster"))
+        var deadline = Date().addingTimeInterval(3)
+        while runner.state?.jobID == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        runner.cancel()
+        deadline = Date().addingTimeInterval(4)
+        while recovered.isEmpty && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(recovered.first?.kind, .change)
+        XCTAssertEqual(recovered.first?.curioID, c.id)
+        XCTAssertEqual(recovered.first?.take, 2)
+        XCTAssertEqual(recovered.first?.baseTake, 1)
+        XCTAssertEqual(store.curio(c.id)?.currentTake, 2)
+        XCTAssertEqual(store.curio(c.id)?.takes.last?.instruction, "faster")
+        XCTAssertTrue(runner.cancelling().isEmpty)
+    }
+
+    /// A cancel that can't reach the server is kept and retried on foreground; if the job had
+    /// finished meanwhile (and was charged), its result is kept.
+    @MainActor func testUnsentCancelIsRetriedOnResume() async throws {
+        let (runner, store, _) = makeRunner()
+        final class Flag: @unchecked Sendable { var on = true }
+        let online = Flag()
+        MockURLProtocol.handler = { req, _ in
+            if req.url?.path == "/v1/jobs/job-off/cancel" {
+                // Offline: the cancel never gets an answer (a gateway error here; same path as unreachable).
+                return online.on ? .init(body: #"{"ok":true,"status":"done"}"#, contentType: "application/json")
+                    : .init(status: 503, body: "", contentType: "text/plain")
+            }
+            if req.url?.path == "/v1/jobs/job-off" { return .init(body: Self.makeStream(jobID: "job-off")) }
+            return .init(body: Self.sse([("job", #"{"id":"job-off"}"#), ("status", #"{"phase":"writing"}"#)]), chunkSize: 64)
+        }
+        runner.startMake(prompt: "offline boat")
+        var deadline = Date().addingTimeInterval(3)
+        while runner.state?.jobID == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        online.on = false
+        runner.cancel()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(store.curios.isEmpty)
+        XCTAssertEqual(runner.cancelling().map(\.jobID), ["job-off"], "the unsent cancel is remembered")
+
+        online.on = true
+        runner.resumeIfNeeded()
+        deadline = Date().addingTimeInterval(4)
+        while store.yours.isEmpty && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(store.yours.first?.prompt, "offline boat")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(runner.cancelling().isEmpty)
+        runner.resumeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(store.yours.count, 1, "never lands twice")
+    }
+
     /// A cancel the server honoured ("error") never fetches or lands anything.
     @MainActor func testHonouredCancelLandsNothing() async throws {
         let (runner, store, _) = makeRunner()
@@ -402,6 +468,7 @@ final class JobRunnerTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertTrue(store.curios.isEmpty)
         XCTAssertFalse(MockURLProtocol.requests.contains { $0.0.url?.path == "/v1/jobs/job-stop" })
+        XCTAssertTrue(runner.cancelling().isEmpty, "an acknowledged cancel is forgotten")
     }
 
     /// Cancel before the server has said which job it is: the cancel goes out once `job` arrives.

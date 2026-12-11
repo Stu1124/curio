@@ -144,6 +144,19 @@ describe("JobCore", () => {
     expect(events.at(-1)!.data.html).toBe(SAMPLE_DOC);
     expect(restarted.record?.status).toBe("done");
     expect(charges).toHaveLength(1);
+
+    // Same restart, but a cancel arrives before the alarm: it must not discard the kept result.
+    const other = setup([{ text: SAMPLE_OUTPUT }]);
+    const charge2 = other.deps.charge;
+    other.deps.charge = async (rec) => {
+      await charge2(rec);
+      await new Promise(() => {});
+    };
+    await other.core.start(REC, MAKE);
+    for (let i = 0; i < 50 && other.charges.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
+    const fresh = new JobCore(other.storage, { ...other.deps, charge: charge2 });
+    expect(await fresh.cancel(REC.deviceId)).toBe("done");
+    expect((await readSse(fresh.subscribe())).at(-1)!.event).toBe("done");
   });
 
   it("errors are terminal, persisted, and not charged", async () => {

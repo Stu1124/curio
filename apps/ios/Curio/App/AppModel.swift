@@ -89,7 +89,15 @@ final class AppModel {
             Task { await self.refreshAccount() }
             switch state.kind {
             case .make: self.toasts.show(state.meta?.title ?? "It's ready", label: "NEW")
-            case .change: self.toasts.show(state.summary ?? state.input, label: state.take.map { "TAKE \($0)" })
+            case .change:
+                guard let id = state.curioID, let take = state.take else { break }
+                let summary = state.summary ?? state.input
+                if self.router.playing == id {
+                    // Same as a normal landing: the Player reloads and offers Undo back to the base take.
+                    self.landedTake = LandedTake(curioID: id, take: take, summary: summary, previous: state.baseTake)
+                } else {
+                    self.toasts.show(summary, label: "TAKE \(take)")
+                }
             }
         }
 

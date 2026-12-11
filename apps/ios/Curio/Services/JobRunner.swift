@@ -98,11 +98,14 @@ final class JobRunner {
 
     /// A cancelled job that the server finished (and charged) anyway landed quietly in the store.
     var onRecovered: ((State) -> Void)?
+    /// Job ids with a cancel or recovery request on the wire.
+    private var cancelsInFlight: Set<String> = []
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempt = 0
 
     private static let pendingKey = "curio.pendingJob"
     private static let completedKey = "curio.completedJobs"
+    private static let cancellingKey = "curio.cancellingJobs"
 
     init(api: APIClient, store: CurioStore, defaults: UserDefaults = .standard) {
         self.api = api
@@ -161,35 +164,54 @@ final class JobRunner {
         state = nil
     }
 
+    /// Tells the server to stop a job. Until the server answers, the cancel is kept in defaults
+    /// (`cancellingKey`) and retried by `resumeIfNeeded()`: a cancel that never arrives (offline,
+    /// app killed) would otherwise leave a job running that gets charged and then thrown away.
     private func sendServerCancel(_ jobID: String, pending: Pending?) {
+        var pending = pending ?? Pending(jobID: jobID, kind: .make, input: "", curioID: nil, startedAt: .now)
+        pending.jobID = jobID
+        rememberCancelling(pending)
+        guard cancelsInFlight.insert(jobID).inserted else { return }
         let api = api
         let log = log
+        let job = pending
         Task { [weak self] in
             do {
                 let status = try await api.cancelJob(id: jobID)
+                self?.cancelsInFlight.remove(jobID)
                 // The job finished before the cancel reached it (or is landing): it was charged, so
                 // keep the result instead of throwing away something that was paid for.
-                if let status, status != "error", var pending {
-                    pending.jobID = jobID
-                    self?.recover(pending)
+                if let status, status != "error" {
+                    self?.recover(job)
+                } else {
+                    self?.forgetCancelling(jobID)
                 }
+            } catch let error as APIError where error.isNotFound {
+                self?.cancelsInFlight.remove(jobID)
+                self?.forgetCancelling(jobID) // gone (expired): nothing left to stop or keep
             } catch {
+                self?.cancelsInFlight.remove(jobID)
                 log.notice("server cancel failed: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
 
     /// Fetches a finished job that lost the race with cancel() and lands it without touching
-    /// `state` (another job may be on screen by now).
+    /// `state` (another job may be on screen by now). A network failure keeps the cancel record,
+    /// so the next foreground tries again.
     private func recover(_ pending: Pending) {
-        guard let jobID = pending.jobID, completed()[jobID] == nil else { return }
+        guard let jobID = pending.jobID else { return }
+        guard completed()[jobID] == nil else { forgetCancelling(jobID); return }
+        guard cancelsInFlight.insert(jobID).inserted else { return }
         let stream = api.stream(api.jobRequest(id: jobID))
         Task { [weak self] in
+            defer { self?.cancelsInFlight.remove(jobID) }
             do {
                 for try await event in stream {
                     guard let self else { return }
-                    if case .error = event { return }
+                    if case .error = event { self.forgetCancelling(jobID); return }
                     guard case .done(let done) = event else { continue }
+                    self.forgetCancelling(jobID)
                     guard self.completed()[jobID] == nil else { return }
                     var s = State(kind: pending.kind, input: pending.input, curioID: pending.curioID, jobID: jobID,
                                   stage: .done, startedAt: pending.startedAt, baseTake: pending.baseTake)
@@ -206,9 +228,19 @@ final class JobRunner {
                     self.onRecovered?(s)
                     return
                 }
+            } catch let error as APIError where error.isNotFound {
+                self?.forgetCancelling(jobID)
             } catch {
                 self?.log.notice("recovering \(jobID, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }
+        }
+    }
+
+    /// Re-sends cancels the server never acknowledged (launch / foreground).
+    private func retryCancels() {
+        for p in cancelling() {
+            guard let id = p.jobID, !cancelsInFlight.contains(id) else { continue }
+            sendServerCancel(id, pending: p)
         }
     }
 
@@ -222,6 +254,7 @@ final class JobRunner {
 
     /// Reattaches to a persisted job (launch / foreground). Safe to call repeatedly.
     func resumeIfNeeded() {
+        retryCancels()
         guard streamTask == nil, let pending = loadPending() else { return }
         guard let jobID = pending.jobID else {
             // The app died before the server assigned an id; nothing to resume.
@@ -422,6 +455,27 @@ final class JobRunner {
     private func savePending(_ p: Pending?) {
         if let p, let data = try? JSONEncoder().encode(p) { defaults.set(data, forKey: Self.pendingKey) }
         else { defaults.removeObject(forKey: Self.pendingKey) }
+    }
+
+    /// Cancels sent but not yet answered by the server (oldest dropped after the server's 24h retention).
+    func cancelling() -> [Pending] {
+        let all = defaults.data(forKey: Self.cancellingKey).flatMap { try? JSONDecoder().decode([Pending].self, from: $0) } ?? []
+        return all.filter { $0.startedAt > Date.now.addingTimeInterval(-24 * 3600) }
+    }
+
+    private func rememberCancelling(_ p: Pending) {
+        var all = cancelling().filter { $0.jobID != p.jobID }
+        all.append(p)
+        saveCancelling(Array(all.suffix(10)))
+    }
+
+    private func forgetCancelling(_ jobID: String) {
+        saveCancelling(cancelling().filter { $0.jobID != jobID })
+    }
+
+    private func saveCancelling(_ all: [Pending]) {
+        if all.isEmpty { defaults.removeObject(forKey: Self.cancellingKey) }
+        else if let data = try? JSONEncoder().encode(all) { defaults.set(data, forKey: Self.cancellingKey) }
     }
 
     private struct Completed: Codable { var curioID: UUID?; var take: Int?; var at: Date }
