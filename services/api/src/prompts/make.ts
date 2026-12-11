@@ -21,7 +21,9 @@ Inside the document, before each major part you write, add a comment
 \`<!-- step: … -->\` with a short plain-language phrase the person will see as live
 progress, e.g. \`<!-- step: Drawing the river -->\`, \`<!-- step: Writing the scoring -->\`.
 Use 5–9 of them, in order, describing what that part does for the player (not
-code jargon).`;
+code jargon).
+Spread them through the whole document so progress keeps moving — most belong
+inside the script, written there as JS line comments: \`// <!-- step: Steering the boat -->\`.`;
 
 export const HARD_CONSTRAINTS = `**Hard constraints (the sandbox enforces these; breaking them breaks the app):**
 - One file. All CSS and JS inline. No external scripts, fonts, images, or network
@@ -80,11 +82,27 @@ export const ADDED_SINCE_SPIKE = [
   rejection, and \`console.error\` to the player as "Something broke". Write
   defensively — guard against missing or null values, wrap audio and storage setup
   in try/catch, and never call \`console.error\` for expected conditions.`,
+  // Added after a live make put only 2 markers up front and none in the script.
+  `Spread them through the whole document so progress keeps moving — most belong
+inside the script, written there as JS line comments: \`// <!-- step: Steering the boat -->\`.`,
 ];
 
 export const MAKE_SYSTEM = [MAKE_INTRO, MAKE_FORMAT, HARD_CONSTRAINTS, QUALITY_BAR, REFUSAL].join("\n\n") + "\n";
 
-/** The user turn for a make. The prompt is sent as-is, as in the spike. */
-export function makeUserMessage(prompt: string): string {
-  return prompt.trim();
+/**
+ * The user turn for a make. The prompt is sent as-is, as in the spike. When the
+ * fast identity pass already chose a name and palette (the cover is on screen),
+ * the model must keep them so the app matches its cover.
+ */
+export function makeUserMessage(
+  prompt: string,
+  identity?: { title: string; tagline: string; kind: string; cover: { palette: string[]; pattern: string; seed: number } },
+): string {
+  if (!identity) return prompt.trim();
+  return (
+    prompt.trim() +
+    "\n\n---\nIts name and look are already chosen and shown to the person. Repeat this exactly as your <curio-meta>, " +
+    "and build the app's art on this palette (tints and shades of it are fine):\n" +
+    JSON.stringify(identity)
+  );
 }

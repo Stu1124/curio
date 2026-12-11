@@ -8,6 +8,8 @@ export interface Env {
 
   MAKE_MODEL?: string;
   CHANGE_MODEL?: string;
+  /** fast model that names + art-directs a make in ~2s so the cover appears immediately; "off" disables */
+  IDENTITY_MODEL?: string;
   MAKE_EFFORT?: string;
   CHANGE_EFFORT?: string;
   FREE_MAKES?: string;
@@ -26,6 +28,8 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export interface Config {
   makeModel: string;
   changeModel: string;
+  /** null = disabled */
+  identityModel: string | null;
   makeEffort: Effort;
   changeEffort: Effort;
   freeMakes: number;
@@ -53,6 +57,7 @@ export function config(env: Partial<Env>): Config {
   return {
     makeModel: env.MAKE_MODEL || "claude-opus-5-5",
     changeModel: env.CHANGE_MODEL || "claude-opus-5-5",
+    identityModel: env.IDENTITY_MODEL === "off" ? null : env.IDENTITY_MODEL || "claude-haiku-5-5",
     makeEffort: effort(env.MAKE_EFFORT, "low"),
     changeEffort: effort(env.CHANGE_EFFORT, "low"),
     freeMakes: int(env.FREE_MAKES, 1),

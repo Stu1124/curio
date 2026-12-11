@@ -77,7 +77,8 @@ export class StreamParser {
       this.stepScan = STEP_RE.lastIndex;
       if (m[0].length > MAX_STEP_SCAN) continue;
       const t = cleanStep(m[1] ?? "");
-      if (t) {
+      // Models sometimes repeat a marker (e.g. once in CSS, once in the script).
+      if (t && !this.steps.includes(t)) {
         this.steps.push(t);
         out.push({ type: "step", text: t });
       }

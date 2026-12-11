@@ -35,7 +35,37 @@ export interface ModelRequest {
  */
 export interface ModelClient {
   run(req: ModelRequest, onText: (text: string) => void, signal?: AbortSignal): Promise<ModelResult>;
+  /**
+   * Optional fast pass: name + art-direct a make from the prompt (title, tagline,
+   * kind, palette, pattern) in ~2s, so the cover and title show long before the
+   * main model's first text. Returns null on any failure — the caller falls back
+   * to the main model choosing its own identity.
+   */
+  identity?(model: string, prompt: string, signal?: AbortSignal): Promise<unknown | null>;
 }
+
+export const IDENTITY_SYSTEM =
+  "Name and art-direct a small mobile game, toy, or tool from a one-line idea. " +
+  "title: 1-3 original, evocative words; never 'Game' or 'App'; never a trademarked name. " +
+  "tagline: at most 8 plain words. kind: game, toy, or tool. " +
+  "palette: exactly 3 hex colors [background, primary, accent] that will be the app's own art palette: " +
+  "distinctive and cohesive, readable together, not default neon-on-black. " +
+  "pattern: the poster pattern that best echoes its feel.";
+
+const IDENTITY_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["title", "tagline", "kind", "palette", "pattern"],
+  properties: {
+    title: { type: "string" },
+    tagline: { type: "string" },
+    kind: { type: "string", enum: ["game", "toy", "tool"] },
+    palette: { type: "array", items: { type: "string" } },
+    pattern: { type: "string", enum: ["bands", "dots", "arcs", "grid", "waves", "burst", "blocks", "rings", "stripes", "orbits"] },
+  },
+} as const;
+
+const IDENTITY_TIMEOUT_MS = 6000;
 
 export const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
@@ -115,6 +145,33 @@ export function sdkModelClient(apiKey: string, opts: { fetch?: typeof fetch; bas
           `in=${usage.inputTokens} out=${usage.outputTokens} cache_read=${usage.cacheReadTokens} cache_write=${usage.cacheWriteTokens}`,
       );
       return { stopReason: msg.stop_reason ?? null, usage, model: msg.model, fellBack };
+    },
+
+    async identity(model, prompt, signal) {
+      const t0 = Date.now();
+      const timeout = AbortSignal.timeout(IDENTITY_TIMEOUT_MS);
+      try {
+        const msg = await client.messages.create(
+          {
+            model,
+            max_tokens: 600,
+            thinking: { type: "disabled" },
+            output_config: { effort: "low", format: { type: "json_schema", schema: IDENTITY_SCHEMA } },
+            system: IDENTITY_SYSTEM,
+            messages: [{ role: "user", content: prompt }],
+          } as unknown as Anthropic.MessageCreateParamsNonStreaming,
+          { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, maxRetries: 0 },
+        );
+        if (msg.stop_reason !== "end_turn") return null;
+        const block = msg.content.find((b) => b.type === "text");
+        if (!block || block.type !== "text") return null;
+        const parsed: unknown = JSON.parse(block.text);
+        console.log(`[anthropic] identity ${model} ${((Date.now() - t0) / 1000).toFixed(1)}s in=${msg.usage.input_tokens} out=${msg.usage.output_tokens}`);
+        return parsed;
+      } catch (e) {
+        console.log(`[anthropic] identity failed after ${((Date.now() - t0) / 1000).toFixed(1)}s: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
+        return null;
+      }
     },
   };
 }

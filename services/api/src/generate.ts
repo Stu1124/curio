@@ -43,7 +43,7 @@ async function streamTurn(
   client: ModelClient,
   req: Parameters<ModelClient["run"]>[0],
   emit: Emit,
-  state: { chars: number; lastProgress: number; writing: boolean; lastMetaJson: string | null; skipSteps: Set<string>; seed: number },
+  state: { chars: number; lastProgress: number; writing: boolean; lastMetaJson: string | null; skipSteps: Set<string>; seed: number; locked?: Meta },
   now: () => number,
   signal?: AbortSignal,
 ): Promise<{ text: string; result: ModelResult; refusal: string | null }> {
@@ -59,6 +59,8 @@ async function streamTurn(
       state.chars += chunk.length;
       for (const ev of parser.push(chunk)) {
         if (ev.type === "meta") {
+          // Identity chosen up front is already on screen; never let it flicker.
+          if (state.locked) continue;
           const meta = withSeed(sanitizeMeta(ev.raw), state.seed);
           const j = JSON.stringify(meta);
           if (j !== state.lastMetaJson) {
@@ -135,17 +137,36 @@ export interface GenDeps {
 
 export async function runMake(prompt: string, emit: Emit, deps: GenDeps): Promise<Outcome> {
   const now = deps.now ?? Date.now;
-  const state = { chars: 0, lastProgress: 0, writing: false, lastMetaJson: null as string | null, skipSteps: new Set<string>(), seed: freshSeed() };
+  const state = {
+    chars: 0,
+    lastProgress: 0,
+    writing: false,
+    lastMetaJson: null as string | null,
+    skipSteps: new Set<string>(),
+    seed: freshSeed(),
+    locked: undefined as Meta | undefined,
+  };
   let usage = { ...ZERO_USAGE };
   try {
     emit("status", { phase: "thinking" });
+    // Fast identity pass (~2s): the cover and title appear while the main model plans.
+    if (deps.config.identityModel && deps.client.identity) {
+      const raw = await deps.client.identity(deps.config.identityModel, prompt, deps.signal);
+      const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+      if (o && typeof o.title === "string" && o.title.trim()) {
+        const meta = withSeed(sanitizeMeta({ ...o, cover: { palette: o.palette, pattern: o.pattern } }), state.seed);
+        state.locked = meta;
+        state.lastMetaJson = JSON.stringify(meta);
+        emit("meta", meta);
+      }
+    }
     const turn = await streamTurn(
       deps.client,
       {
         model: deps.config.makeModel,
         effort: deps.config.makeEffort,
         system: MAKE_SYSTEM,
-        messages: [{ role: "user", content: makeUserMessage(prompt) }],
+        messages: [{ role: "user", content: makeUserMessage(prompt, state.locked) }],
         label: "make",
       },
       emit,
@@ -157,7 +178,7 @@ export async function runMake(prompt: string, emit: Emit, deps: GenDeps): Promis
     checkStop(turn.result, turn.refusal);
     emit("status", { phase: "finishing" });
     const html = validateHtml(extractHtml(turn.text));
-    const meta = withSeed(sanitizeMeta(extractMeta(turn.text), titleFromPrompt(prompt)), state.seed);
+    const meta = state.locked ?? withSeed(sanitizeMeta(extractMeta(turn.text), titleFromPrompt(prompt)), state.seed);
     if (JSON.stringify(meta) !== state.lastMetaJson) emit("meta", meta);
     return { ok: true, done: { html, meta, mode: "full", usage } };
   } catch (e) {
