@@ -51,7 +51,7 @@ struct PaywallView: View {
                     PlanRow(title: "Yearly",
                             price: app.purchases.yearly.map { "\($0.displayPrice) a year" } ?? "Yearly",
                             detail: weeklyLine,
-                            tag: trialEligible ? "7 days free" : nil,
+                            tag: trialEligible ? "\(trialLength) free" : nil,
                             selected: plan == PurchaseManager.yearlyID) { select(PurchaseManager.yearlyID) }
                         .accessibilityIdentifier("paywall.plan.yearly")
                     PlanRow(title: "Monthly",
@@ -167,7 +167,20 @@ struct PaywallView: View {
 
     private var showsTrial: Bool { plan == PurchaseManager.yearlyID && trialEligible }
 
-    private var ctaTitle: String { showsTrial ? "Start free week" : "Subscribe" }
+    private var ctaTitle: String { showsTrial ? (trialLength == "7 days" ? "Start free week" : "Start free trial") : "Subscribe" }
+
+    /// The yearly intro offer's length as App Store Connect defines it ("7 days", "1 month").
+    private var trialLength: String {
+        guard let period = app.purchases.yearly?.subscription?.introductoryOffer?.period else { return "7 days" }
+        let n = period.value
+        switch period.unit {
+        case .day: return n == 1 ? "1 day" : "\(n) days"
+        case .week: return "\(n * 7) days"
+        case .month: return n == 1 ? "1 month" : "\(n) months"
+        case .year: return n == 1 ? "1 year" : "\(n) years"
+        @unknown default: return "\(n) days"
+        }
+    }
 
     private var weeklyLine: String {
         guard let y = app.purchases.yearly else { return "" }
@@ -177,8 +190,9 @@ struct PaywallView: View {
 
     private var finePrint: String {
         guard let p = selectedProduct else { return "Cancel anytime in Settings." }
-        if showsTrial { return "Free for 7 days, then \(p.displayPrice) a year. Cancel anytime." }
-        return plan == PurchaseManager.yearlyID ? "\(p.displayPrice) a year. Cancel anytime." : "\(p.displayPrice) a month. Cancel anytime."
+        let renews = "Renews automatically until canceled in Settings."
+        if showsTrial { return "Free for \(trialLength), then \(p.displayPrice) a year. \(renews)" }
+        return plan == PurchaseManager.yearlyID ? "\(p.displayPrice) a year. \(renews)" : "\(p.displayPrice) a month. \(renews)"
     }
 
     /// Real covers: the person's own first, then starters.
