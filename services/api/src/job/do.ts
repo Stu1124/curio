@@ -28,7 +28,7 @@ export class Job extends DurableObject<Env> {
         () => (this.client ??= sdkModelClient(env.ANTHROPIC_API_KEY, { baseURL: env.ANTHROPIC_BASE_URL || undefined })),
         config(env),
       ),
-      charge: (rec) => chargeQuota(env.QUOTA, rec.deviceId, rec.tier, rec.action, Date.now()),
+      charge: (rec) => chargeQuota(env.QUOTA, rec.quotaId ?? rec.deviceId, rec.tier, rec.action, Date.now()),
     });
   }
 

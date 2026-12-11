@@ -31,6 +31,8 @@ export type JobInput = { kind: "make"; prompt: string } | ({ kind: "change" } & 
 export interface JobRecord {
   id: string;
   deviceId: string;
+  /** Whose quota this job counts against: the Pro subscription, else the device (see tier.ts). */
+  quotaId?: string;
   tier: Tier;
   action: Action;
   status: "running" | "done" | "error";
@@ -185,6 +187,9 @@ export class JobCore {
         // From here on the result is landing: cancel() refuses, so a job is never both
         // charged and reported cancelled.
         this.landing = true;
+        // Keep the result durably before charging: if the object dies between the charge and
+        // `done` being stored, alarm() delivers this instead of failing a job that was paid for.
+        await this.putBig("result", outcome.done);
         try {
           await this.deps.charge(this.record);
           this.record.charged = true;
@@ -299,9 +304,16 @@ export class JobCore {
     const now = this.now();
     if (rec.status === "running") {
       if (!this.running) {
-        // The object restarted mid-run (eviction or deploy); the stream is gone.
-        console.log(`[job] ${rec.id} lost its run; marking failed`);
-        this.fail("upstream", "The build was interrupted. Try again.");
+        // The object restarted mid-run (eviction or deploy); the stream is gone. If the result
+        // was already kept (it may have been charged), deliver it rather than lose it.
+        const result = await this.getBig<unknown>("result");
+        if (result) {
+          console.log(`[job] ${rec.id} restarted while landing; delivering the kept result`);
+          this.finish("done", result);
+        } else {
+          console.log(`[job] ${rec.id} lost its run; marking failed`);
+          this.fail("upstream", "The build was interrupted. Try again.");
+        }
       } else if (now - rec.createdAt > (this.deps.maxRunMs ?? 10 * 60_000)) {
         this.fail("upstream", "The build took too long. Try again.");
       } else {

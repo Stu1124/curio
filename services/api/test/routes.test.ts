@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app";
 import type { Env } from "../src/env";
+import { makeChain, signJws, transaction } from "./helpers/x509-builder";
 import { FakeJobNamespace, MemoryKV, SAMPLE_DOC, SAMPLE_META, SAMPLE_OUTPUT, ScriptedModel, parseSse, readSse, type ScriptedTurn } from "./helpers/fakes";
 
 function env(turns: ScriptedTurn[], vars: Partial<Env> = {}) {
@@ -174,6 +175,27 @@ describe("HTTP routes", () => {
     expect(events.at(-1)).toMatchObject({ event: "done", data: { summary: "Faster boat", mode: "patch" } });
     const acct = (await (await app.fetch(new Request("https://api.test/v1/account", { headers: DEV }), e)).json()) as { changesLeft: number };
     expect(acct.changesLeft).toBe(4);
+  });
+
+  it("Pro fair use is counted per subscription, not per device (a new x-curio-device doesn't reset it)", async () => {
+    const chain = makeChain();
+    const jws = signJws(transaction({ expiresDate: Date.now() + 86400_000 }), chain.leaf.priv, [chain.leaf.der, chain.inter.der, chain.root.der]);
+    const { e } = env([{ text: SAMPLE_OUTPUT }, { text: SAMPLE_OUTPUT }], { ALLOW_UNVERIFIED_ENTITLEMENTS: "true", PRO_DAILY_ACTIONS: "1" });
+    const pro = { "x-curio-entitlement": jws };
+
+    const first = parseSse(await (await app.fetch(post("/v1/make", { prompt: "boat" }, pro), e)).text());
+    expect(first.at(-1)!.event).toBe("done");
+
+    const otherDevice = { ...pro, "x-curio-device": "0F0F0F0F-2222-4A5B-9C2D-ABCDEF012345" };
+    const second = await app.fetch(post("/v1/make", { prompt: "boat" }, otherDevice), e);
+    expect(second.status).toBe(429);
+    expect(parseSse(await second.text())[0]!.data.code).toBe("quota");
+
+    const acct = await (await app.fetch(new Request("https://api.test/v1/account", { headers: otherDevice }), e)).json();
+    expect(acct).toMatchObject({ tier: "pro", dailyLeft: 0 });
+    // The device's own free allowance is untouched by Pro use.
+    const free = await (await app.fetch(new Request("https://api.test/v1/account", { headers: DEV }), e)).json();
+    expect(free).toEqual({ tier: "free", makesLeft: 1, changesLeft: 5 });
   });
 
   it("share: Pro only, stores in KV, serves a sandboxed player page with escaped meta", async () => {

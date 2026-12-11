@@ -109,7 +109,7 @@ export class FakeJobNamespace {
       const core = new JobCore(storage, {
         ...d,
         run: jobRunner(() => d.model, d.cfg ?? testConfig),
-        charge: (rec) => chargeQuota(d.kv, rec.deviceId, rec.tier, rec.action, Date.now()),
+        charge: (rec) => chargeQuota(d.kv, rec.quotaId ?? rec.deviceId, rec.tier, rec.action, Date.now()),
       });
       obj = { core, storage };
       this.objects.set(key, obj);

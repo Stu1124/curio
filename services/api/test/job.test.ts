@@ -124,6 +124,28 @@ describe("JobCore", () => {
     expect(input).toEqual(MAKE);
   });
 
+  it("a restart while the result is being charged delivers the kept result instead of failing it", async () => {
+    const { core, storage, deps, charges } = setup([{ text: SAMPLE_OUTPUT }]);
+    const charge = deps.charge;
+    // The charge reaches KV, then the object dies before `done` is stored (it never returns).
+    deps.charge = async (rec) => {
+      await charge(rec);
+      await new Promise(() => {});
+    };
+    await core.start(REC, MAKE);
+    for (let i = 0; i < 50 && charges.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
+    expect(charges).toHaveLength(1);
+
+    // A fresh object on the same storage (eviction/deploy), woken by the heartbeat alarm.
+    const restarted = new JobCore(storage, { ...deps, charge });
+    await restarted.alarm();
+    const events = await readSse(restarted.subscribe());
+    expect(events.at(-1)!.event).toBe("done");
+    expect(events.at(-1)!.data.html).toBe(SAMPLE_DOC);
+    expect(restarted.record?.status).toBe("done");
+    expect(charges).toHaveLength(1);
+  });
+
   it("errors are terminal, persisted, and not charged", async () => {
     const { core, charges } = setup([{ text: "<curio-refusal>Let's make something kinder.</curio-refusal>" }]);
     await core.start(REC, MAKE);

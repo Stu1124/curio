@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { LIMITS, config, type Env, type ErrorCode } from "./env";
 import { sanitizeMeta } from "./meta";
 import { account, checkQuota, rateLimit, type Action } from "./quota";
-import { resolveTier } from "./tier";
+import { quotaOwner, resolvePlan } from "./tier";
 import { sseErrorResponse } from "./sse";
 import type { JobInput } from "./job/core";
 import type { StartBody } from "./job/handler";
@@ -37,8 +37,8 @@ function clientIp(c: C): string {
   return c.req.header("cf-connecting-ip") || c.req.header("x-real-ip") || "local";
 }
 
-async function tierOf(c: C) {
-  return resolveTier(
+async function planOf(c: C) {
+  return resolvePlan(
     { entitlement: c.req.header("x-curio-entitlement"), debugTier: c.req.header("x-curio-debug-tier") },
     config(c.env),
     Date.now(),
@@ -78,13 +78,15 @@ async function startJob(c: C, action: Action, input: JobInput): Promise<Response
   if (!(await rateLimit(c.env.QUOTA, clientIp(c), cfg.rateLimitPerMin, now))) {
     return sseErrorResponse(429, "quota", "Too many requests. Wait a minute and try again.");
   }
-  const tier = await tierOf(c);
-  const q = await checkQuota(c.env.QUOTA, cfg, dev, tier, action, now);
+  const plan = await planOf(c);
+  const tier = plan.tier;
+  const quotaId = quotaOwner(plan, dev);
+  const q = await checkQuota(c.env.QUOTA, cfg, quotaId, tier, action, now);
   if (!q.ok) return sseErrorResponse(ERROR_STATUS[q.code], q.code, q.message, q.resetsAt ? { resetsAt: q.resetsAt } : {});
 
   const id = c.env.JOB.newUniqueId();
   const stub = c.env.JOB.get(id);
-  const body: StartBody = { record: { id: id.toString(), deviceId: dev, tier, action }, input };
+  const body: StartBody = { record: { id: id.toString(), deviceId: dev, quotaId, tier, action }, input };
   return stub.fetch("https://job/start", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -100,8 +102,8 @@ export function createApp() {
   app.get("/v1/account", async (c) => {
     const dev = device(c);
     if (!dev) return jsonError(c, "bad_request", "Missing or invalid x-curio-device header.");
-    const tier = await tierOf(c);
-    return c.json(await account(c.env.QUOTA, config(c.env), dev, tier, Date.now()));
+    const plan = await planOf(c);
+    return c.json(await account(c.env.QUOTA, config(c.env), quotaOwner(plan, dev), plan.tier, Date.now()));
   });
 
   app.post("/v1/make", async (c) => {
@@ -181,7 +183,7 @@ export function createApp() {
     if (!(await rateLimit(c.env.QUOTA, clientIp(c), cfg.rateLimitPerMin, Date.now()))) {
       return jsonError(c, "quota", "Too many requests. Wait a minute and try again.");
     }
-    if ((await tierOf(c)) !== "pro") return jsonError(c, "paywall", "Share links are part of Pro.");
+    if ((await planOf(c)).tier !== "pro") return jsonError(c, "paywall", "Share links are part of Pro.");
     const body = await readJson(c);
     const html = typeof body?.html === "string" ? body.html : "";
     if (!html || !/<html[\s>]/i.test(html)) return jsonError(c, "bad_request", "Missing the document.");

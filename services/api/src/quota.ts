@@ -1,6 +1,8 @@
 // Quota in KV `QUOTA`.
 //   free: q:<device>:life        -> { makes, changes }   lifetime
-//   pro:  q:<device>:d:<YYYY-MM-DD> -> { actions }       per UTC day, 2-day TTL
+//   pro:  q:<owner>:d:<YYYY-MM-DD>  -> { actions }       per UTC day, 2-day TTL
+//         owner = sub-<originalTransactionId> (the subscription, see tier.ts), so a new
+//         device id doesn't reset it; the dev-only debug tier falls back to the device.
 // Checked when a job starts, charged once when it completes (see job/core.ts).
 // KV is eventually consistent and read-modify-write is not atomic, so two jobs
 // finishing in the same instant can under-count by one. Acceptable for fair use.
