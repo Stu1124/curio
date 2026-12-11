@@ -199,13 +199,19 @@ struct PlayerView: View {
         app.router.closePlayer()
     }
 
+    /// Captures the take's thumbnail once the game has drawn. A flat frame (the web view hadn't
+    /// painted yet, e.g. right after the zoom transition) is not kept; it tries again a little later.
     private func scheduleThumbnail(for take: Int) {
         Task {
-            try? await Task.sleep(for: .seconds(2.2))
-            guard let curio = app.store.curio(curioID), curio.currentTake == take,
-                  curio.current?.hasThumb == false, runtime.isLoaded, !runtime.isPaused,
-                  let image = await runtime.snapshot() else { return }
-            app.store.saveThumbnail(image, for: curioID, take: take)
+            for delay in [2.2, 2.0, 3.0] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard let curio = app.store.curio(curioID), curio.currentTake == take,
+                      curio.current?.hasThumb == false else { return }
+                guard runtime.isLoaded, !runtime.isPaused, let image = await runtime.snapshot() else { continue }
+                if CurioRuntime.isBlank(image) { continue }
+                app.store.saveThumbnail(image, for: curioID, take: take)
+                return
+            }
         }
     }
 }

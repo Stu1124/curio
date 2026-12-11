@@ -6,7 +6,7 @@ struct CoverView: View {
     var title: String
     var showsTitle = true
     var showsShadow = true
-    /// Draw progress 0…1 for the Build screen's "printing" reveal (PHASE2 uses it).
+    /// Draw progress 0…1 for the Build screen's "printing" reveal.
     var reveal: Double = 1
 
     var body: some View {

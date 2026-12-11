@@ -254,6 +254,7 @@ final class AppModel {
     func purchaseCompleted() async {
         Haptics.done()
         await refreshAccount()
+        log.notice("purchase completed; pro=\(self.isPro, privacy: .public) blocked=\(String(describing: self.blocked), privacy: .public)")
         let next = blocked
         blocked = nil
         router.dismissSheet()
@@ -271,6 +272,7 @@ final class AppModel {
 
     /// Closed without buying: go back to what they were doing, with their words kept.
     func paywallClosed() {
+        log.notice("paywall closed without a purchase")
         let previous = blocked
         blocked = nil
         router.dismissSheet()

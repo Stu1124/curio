@@ -3,6 +3,18 @@ import WebKit
 @testable import Curio
 
 final class RuntimeTests: XCTestCase {
+    func testBlankSnapshotDetection() {
+        let flat = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 80)).image { ctx in
+            UIColor.white.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 80))
+        }
+        let drawn = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 80)).image { ctx in
+            UIColor(red: 0.06, green: 0.1, blue: 0.2, alpha: 1).setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 80))
+            UIColor.systemYellow.setFill(); ctx.fill(CGRect(x: 8, y: 30, width: 24, height: 20))
+        }
+        XCTAssertTrue(CurioRuntime.isBlank(flat))
+        XCTAssertFalse(CurioRuntime.isBlank(drawn))
+    }
+
     func testViewportInjectedOnlyWhenMissing() {
         let without = Data("<!DOCTYPE html><html><head><title>x</title></head><body></body></html>".utf8)
         let out = String(data: CurioSchemeHandler.prepareHTML(without), encoding: .utf8)!

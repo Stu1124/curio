@@ -18,7 +18,24 @@ Screenshots from `ScreenshotTests` land in `/tmp/curio-shots/` (and as XCTAttach
 
 Launch arguments (DEBUG): `-resetState`, `-seedFixtures` (dev fixtures as user curios),
 `-seedBroken` (a curio that throws, for the Fix-it chip), `-skipOnboarding`,
-`-appearance light|dark`, `-coverLab`, `-runtimeProbe write|read`.
+`-appearance light|dark`, `-coverLab`, `-runtimeProbe write|read`,
+`-debugTier free|pro|none` (x-curio-debug-tier; outranks a StoreKit entitlement on the server),
+`-apiBase http://…`, `-demoAPI` (in-process canned API, see below) with `-demoBuildSeconds N`
+and `-demoFreeMakes N`.
+
+### Test tiers (nothing spends unless asked)
+
+- `CurioTests` (unit) and `ScreenshotTests` / `PlayerTests` / `ShelfActionsTests` run on `-demoAPI`:
+  `Services/DemoAPI.swift` answers make/change/jobs/cancel/share/account in-process with timed
+  SSE shaped like the Worker's. Hermetic, no network.
+- `FlowTests` (purchase gate → StoreKit → make continues; Home mid-build; kill + relaunch mid-build)
+  need the mock stack and skip without it:
+  `node services/api/scripts/mock-anthropic.mjs 8790 40 &` and
+  `npx wrangler dev --port 8788 --var ANTHROPIC_BASE_URL:http://127.0.0.1:8790 --var ALLOW_DEBUG_TIER:true --var ALLOW_UNVERIFIED_ENTITLEMENTS:true --var FREE_MAKES:0 --persist-to /tmp/curio-mock-persist`.
+- `LiveE2ETests` spends 2 real generations (make + change) and only runs with
+  `TEST_RUNNER_CURIO_LIVE=1`; `TEST_RUNNER_CURIO_LIVE_BASE=http://localhost:8788` rehearses it on the mock.
+- StoreKit test transactions outlive the app (storekitd keeps them). UI tests clear them with
+  `SKTestSession.clearTransactions()` from the runner (`StoreKitReset`), which does reach the app.
 
 ## Verify-first results (brief §3) — 2026-12-11, iOS 27.0 simulator, iPhone 18 Pro
 
@@ -61,13 +78,24 @@ automated in `CurioUITests/RuntimeProbeUITests` (passes).
 - Release sim build: no warnings, `CurioAPIBase = https://api.curio.invalid`, no `DevFixtures`.
 - Live API shapes: empty-prompt make → 400 SSE `error`; unknown job → 404 SSE `error`.
 
+## Phase 2 verified (2026-12-11)
+
+- Real make + change through the UI against the live-key Worker (`LiveE2ETests`): "Keeper's Light",
+  meta at 25s, done at 1:38, auto-zoom into the Player; change "Gentler first 20 seconds and a bigger
+  score" landed as take 2 with the Undo slip; take 1 restored from the Takes list.
+- Free gate → paywall → StoreKit test purchase (real confirmation sheet) → the blocked make started
+  by itself and landed (real Worker, mock model).
+- Home for 25s mid-build → back → still on Build → landed. Killed mid-build → relaunch → printing
+  tile on the shelf → landed in the cabinet.
+- `POST /v1/jobs/:id/cancel` from `JobRunner.cancel()`, including a cancel before the `job` event
+  (the stream is kept just long enough to learn the id) and a resumable (dropped) job.
+
 ## Not verified / known gaps
 
-- `JobRunner` has only run against mocked streams, not a real make (avoided spending on one).
 - Only the iOS 27 simulator; nothing ran on iOS 18 or a device.
 - The zoom transition was not observed frame by frame (screenshots are taken after it settles).
-- `JobRunner.cancel()` only stops listening; there is no server cancel endpoint, so a
-  cancelled make can still complete server-side (quota is charged on done).
+- A background build only "survives" as long as iOS keeps the app's background task; after that the
+  stream drops (shown as Reconnecting) and resumes on foreground. Not tested past 25s in background.
 
 ## Things learned the hard way
 
@@ -88,16 +116,30 @@ automated in `CurioUITests/RuntimeProbeUITests` (passes).
   returned no products; the current minimal format works.
 - `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` for the app; data types used off-main are
   marked `nonisolated`. Test targets use `nonisolated` default isolation.
-- Container-level `.accessibilityIdentifier` in SwiftUI overwrites children's identifiers.
+- Container-level `.accessibilityIdentifier` in SwiftUI overwrites children's identifiers
+  (it hid the paywall's pinned CTA from UI tests until removed).
+- `UIColor(light:dark:)` providers run on SwiftUI's async render thread for animating views
+  (TimelineView); main-actor-isolated closures there crash with `dispatch_assert_queue`.
+  The colour helpers are `nonisolated`.
+- The StoreKit confirmation sheet fires `onDisappear` on the view under it. The paywall's
+  swipe-to-close handling ignores it while a purchase/restore is in flight.
+- `.gitignore`'s `build/` matches `Build/` on a case-insensitive disk: the Build screen lives in
+  `Screens/Printing/`.
+- An XCUITest tap uses the element's activation point; the Make bar's was derived from its
+  placeholder text (5pt from the top edge) and sometimes missed. It's pinned to the centre.
 
-## Phase 2 entry points
+## Navigation and screens
 
-- `Router` (`App/Router.swift`): `presentWorkbench(prefill:)`, `presentChange(for:prefill:)`,
-  `presentPaywall(reason:)`, `presentSettings()`, `play(_:)`, `closePlayer()`.
-  `Router.sheet` is shown by whichever layer is on top (Shelf root or Player).
-- `SheetHost` and the placeholder views in `Screens/Phase2/Phase2Placeholders.swift`
-  (Workbench + Build, Change sheet + Takes, Paywall, Onboarding) are marked `// PHASE2`.
-  Replace the views; keep `SheetHost` routing.
+- `Router` (`App/Router.swift`): `presentWorkbench(prefill:)`, `presentChange(for:prefill:autoSend:)`,
+  `presentPaywall(reason:)`, `presentSettings()`, `play(_:)`, `dismissSheetThenPlay(_:)` (Build →
+  Player: the Player opens from the sheet's `onDismiss`), `closePlayer()`.
+  `Router.sheet` is shown by whichever layer is on top (Shelf root or Player); `SheetHost` routes it.
+- Screens: `Workbench/` (editor + idea deck), `Printing/` (Build screen, printing cover, step log),
+  `Change/` (Change sheet + Takes), `Paywall/`, `Onboarding/`.
+- `AppModel.make(_:)` / `change(_:instruction:)` gate on the account (free with none left → paywall);
+  `AppModel.blocked` remembers what the paywall interrupted and `purchaseCompleted()` resumes it.
+- A change that lands in the curio being played sets `AppModel.landedTake`; the Player shows it as
+  a UIKit-hosted "TAKE n · summary · Undo" slip (a SwiftUI toast over the web view can't take taps).
 - `JobRunner` (`Services/JobRunner.swift`): `startMake(prompt:)`, `startChange(curioID:instruction:)`,
   `cancel()`, `dismiss()`, `resumeIfNeeded()`. Observe `jobs.state: JobRunner.State?`:
   `kind`, `input`, `stage` (.connecting/.thinking/.writing/.finishing/.done/.failed),
@@ -109,7 +151,8 @@ automated in `CurioUITests/RuntimeProbeUITests` (passes).
   `jobs.onFinish` is used by AppModel for haptics + the "TAKE n — summary" toast.
 - `CoverView(spec:title:reveal:)`: `reveal` 0…1 draws primitives progressively, for the
   Build screen's "printing" cover.
-- `AppModel.shareLink(_:)` is a stub (toast). `APIClient.share(html:meta:)` exists (Pro-only, 402 for free).
+- `AppModel.shareLink(_:)`: `POST /v1/share` (Pro; a free account gets the paywall, and the share
+  continues after a purchase), then the system share sheet with the URL.
 - `AppSettings.hasOnboarded` gates the onboarding cover in `RootView`.
 
 ## API notes (from the Worker agent)

@@ -7,6 +7,7 @@ final class ScreenshotTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
         try? FileManager.default.createDirectory(at: Self.outDir, withIntermediateDirectories: true)
+        StoreKitReset.clear() // free-tier screens need a free account
     }
 
     @MainActor private func launch(_ extra: [String] = [], seed: Bool = true) -> XCUIApplication {

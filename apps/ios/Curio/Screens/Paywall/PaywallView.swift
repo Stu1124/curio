@@ -1,5 +1,6 @@
 import SwiftUI
 import StoreKit
+import os
 
 /// Pro, as a poster: a slowly drifting stack of real covers, one headline, three plain lines,
 /// a plan pick, and one vermilion button. After a purchase it carries on with whatever the
@@ -7,6 +8,7 @@ import StoreKit
 struct PaywallView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
     let reason: PaywallReason
 
     @State private var plan = PurchaseManager.yearlyID
@@ -14,12 +16,14 @@ struct PaywallView: View {
     @State private var purchasing = false
     @State private var restoring = false
     @State private var errorText: String?
+    private static let log = Logger(subsystem: "com.aristu.curio", category: "paywall")
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                CoverFan(curios: fanCurios)
-                    .frame(height: 206)
+                // Smaller at large text sizes so the plans stay above the pinned button.
+                CoverFan(curios: fanCurios, cardWidth: typeSize >= .xLarge ? 96 : 132)
+                    .frame(height: typeSize >= .xLarge ? 150 : 206)
                     .frame(maxWidth: .infinity)
                     .accessibilityHidden(true)
 
@@ -79,14 +83,14 @@ struct PaywallView: View {
         .background(PaperBackground())
         .interactiveDismissDisabled(purchasing)
         .onDisappear {
-            // Swiped away: same as the close button (back to what they were doing).
-            if app.blocked != nil { app.paywallClosed() }
+            // Swiped away: same as the close button (back to what they were doing). The StoreKit
+            // confirmation sheet also triggers onDisappear, so never while buying or restoring.
+            if app.blocked != nil && !purchasing && !restoring { app.paywallClosed() }
         }
         .task {
             if app.purchases.products.isEmpty { await app.purchases.loadProducts() }
             await checkTrial()
         }
-        .accessibilityIdentifier("paywall")
     }
 
     // MARK: Bars
@@ -204,10 +208,11 @@ struct PaywallView: View {
         purchasing = true
         defer { purchasing = false }
         do {
-            if try await app.purchases.purchase(product) {
-                await app.purchaseCompleted()
-            }
+            let done = try await app.purchases.purchase(product)
+            Self.log.notice("purchase \(product.id, privacy: .public) returned \(done, privacy: .public)")
+            if done { await app.purchaseCompleted() }
         } catch {
+            Self.log.error("purchase failed: \(error.localizedDescription, privacy: .public)")
             errorText = "The purchase didn't go through. Try again."
         }
     }
@@ -301,6 +306,7 @@ private struct PlanRow: View {
 /// the back of the stack.
 struct CoverFan: View {
     let curios: [Curio]
+    var cardWidth: CGFloat = 132
     @State private var order: [Int] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -321,11 +327,12 @@ struct CoverFan: View {
                     let side: Double = depth == 0 ? 0 : (depth % 2 == 1 ? 1 : -1)
                     let step = Double((depth + 1) / 2)
                     let drift = reduceMotion ? 0 : sin(t * 0.35 + Double(index) * 1.7)
+                    let k = cardWidth / 132
                     CoverView(spec: spec, title: title)
-                        .frame(width: 132)
+                        .frame(width: cardWidth)
                         .scaleEffect(1 - CGFloat(step) * 0.07)
                         .rotationEffect(.degrees(side * step * 8 + drift * 1.4 - (depth == 0 ? 2 : 0)))
-                        .offset(x: side * step * 56 + drift * 3, y: step * 9 + drift * 2)
+                        .offset(x: (side * step * 56 + drift * 3) * k, y: (step * 9 + drift * 2) * k)
                         .zIndex(Double(items.count - depth))
                 }
             }

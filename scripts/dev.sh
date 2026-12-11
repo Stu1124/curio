@@ -68,7 +68,9 @@ BUNDLE_ID="com.aristu.curio"
 
 (cd "$IOS" && xcodegen generate --quiet)
 xcrun simctl boot "$SIM" 2>/dev/null || true   # already booted is fine
-open -a Simulator --args -CurrentDeviceUDID "$SIM"
+# Show the device window when Simulator.app is installed; without it the simulator runs headless.
+open -b com.apple.iphonesimulator --args -CurrentDeviceUDID "$SIM" 2>/dev/null \
+  || echo "Simulator.app not found; the simulator runs headless (screenshots: xcrun simctl io $SIM screenshot out.png)"
 xcrun simctl bootstatus "$SIM" -b >/dev/null
 
 echo "building Curio (Debug) for $SIM…"

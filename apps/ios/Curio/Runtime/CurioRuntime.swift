@@ -140,6 +140,30 @@ final class CurioRuntime: NSObject {
         return try? await webView.takeSnapshot(configuration: config)
     }
 
+    /// True when an image is one flat colour (a web view that hadn't painted yet). Samples an 8×8
+    /// downscale and compares the brightest and darkest samples.
+    nonisolated static func isBlank(_ image: UIImage) -> Bool {
+        guard let cg = image.cgImage else { return true }
+        let n = 8
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        let drawn = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: n))
+            return true
+        }
+        guard drawn else { return true }
+        var lo = Int.max, hi = Int.min
+        for i in 0..<(n * n) {
+            let v = Int(px[i * 4]) + Int(px[i * 4 + 1]) + Int(px[i * 4 + 2])
+            lo = min(lo, v)
+            hi = max(hi, v)
+        }
+        return hi - lo < 12
+    }
+
     // MARK: Messages
 
     fileprivate func receive(_ body: Any) {

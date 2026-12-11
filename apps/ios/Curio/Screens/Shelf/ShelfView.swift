@@ -239,6 +239,7 @@ struct MakeBar: View {
         .accessibilityLabel("Make something")
         .accessibilityHint("Describe a game or tiny app")
         .accessibilityIdentifier("makeBar")
+        .accessibilityActivationPoint(UnitPoint.center)
         .padding(.horizontal, Space.gutter - 4)
         .padding(.bottom, Space.s)
         .background(alignment: .bottom) {

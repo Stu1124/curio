@@ -17,8 +17,9 @@ struct SheetHost: View {
                     .interactiveDismissDisabled(app.jobs.state?.kind == .make && app.jobs.state?.stage == .done)
             case .change(let id, let prefill, let autoSend):
                 ChangeSheet(curioID: id, prefill: prefill, autoSend: autoSend)
+                    // Swiping up grows the sheet to large before the takes scroll.
                     .presentationDetents([.medium, .large])
-                    .presentationContentInteraction(.scrolls)
+                    .presentationContentInteraction(.resizes)
             case .paywall(let reason):
                 PaywallView(reason: reason)
                     .presentationDetents([.large])
