@@ -9,6 +9,10 @@ SCHEME="Curio.xcodeproj/xcshareddata/xcschemes/Curio.xcscheme"
 /usr/bin/perl -0pi -e '
   my ($ref) = /(<StoreKitConfigurationFileReference[^>]*>\s*<\/StoreKitConfigurationFileReference>)/s;
   die "postgen: no StoreKit reference in LaunchAction\n" unless $ref;
-  s/(<TestAction\b[^>]*>)(?!\s*<StoreKitConfigurationFileReference)/$1\n      $ref/s;
+  # Xcode only reads it as the last child of TestAction (same place it sits in LaunchAction).
+  my ($test) = /(<TestAction\b.*?<\/TestAction>)/s;
+  if ($test !~ /StoreKitConfigurationFileReference/) {
+    s/(<TestAction\b.*?)(\n\s*<\/TestAction>)/$1\n      $ref$2/s;
+  }
 ' "$SCHEME"
 grep -c "StoreKitConfigurationFileReference" "$SCHEME" | xargs -I{} echo "postgen: StoreKit refs in scheme = {} (expect 4: open+close × 2)"

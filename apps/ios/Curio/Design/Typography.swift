@@ -89,11 +89,15 @@ struct DisplayType: ViewModifier {
 struct MonoType: ViewModifier {
     var size: CGFloat = 11
     var weight: Font.Weight = .medium
+    /// Scales with Dynamic Type like caption text.
+    @ScaledMetric(relativeTo: .caption) private var scale: CGFloat = 1
+
     func body(content: Content) -> some View {
+        let s = size * min(scale, 1.8)
         content
-            .font(.system(size: size, weight: weight, design: .monospaced))
+            .font(.system(size: s, weight: weight, design: .monospaced))
             .textCase(.uppercase)
-            .tracking(size * 0.08)
+            .tracking(s * 0.08)
     }
 }
 

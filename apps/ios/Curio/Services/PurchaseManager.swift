@@ -6,9 +6,9 @@ import os
 @Observable
 @MainActor
 final class PurchaseManager {
-    static let yearlyID = "curio.pro.yearly"
-    static let monthlyID = "curio.pro.monthly"
-    static let productIDs = [yearlyID, monthlyID]
+    nonisolated static let yearlyID = "curio.pro.yearly"
+    nonisolated static let monthlyID = "curio.pro.monthly"
+    nonisolated static let productIDs = [yearlyID, monthlyID]
 
     private(set) var products: [Product] = []
     private(set) var isPro = false

@@ -17,7 +17,26 @@ struct SettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    CardCaption(text: "Plan").padding(.top, 0)
+                    HStack(alignment: .center) {
+                        Text("Settings")
+                            .display(34, weight: 800, width: 80, relativeTo: .largeTitle)
+                            .foregroundStyle(Theme.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button { dismiss() } label: {
+                            Text("Done")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.ink)
+                                .padding(.horizontal, Space.l)
+                                .frame(height: 36)
+                                .background(Theme.well, in: Capsule())
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityIdentifier("settings.done")
+                    }
+                    .padding(.top, Space.xl)
+
+                    CardCaption(text: "Plan")
                     planCard
 
                     CardCaption(text: "This period")
@@ -59,22 +78,7 @@ struct SettingsView: View {
             }
             .scrollIndicators(.hidden)
             .background(PaperBackground())
-            .navigationTitle("")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Text("Settings")
-                        .display(28, weight: 800, width: 82, relativeTo: .title1)
-                        .foregroundStyle(Theme.ink)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .fontWeight(.semibold)
-                        .tint(Theme.ink)
-                        .accessibilityIdentifier("settings.done")
-                }
-            }
-            .toolbarBackground(Theme.paper, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
             .manageSubscriptionsSheet(isPresented: $showManage)
             .task { await app.refreshAccount() }
         }

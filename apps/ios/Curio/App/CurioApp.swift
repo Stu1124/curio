@@ -69,12 +69,8 @@ struct RootView: View {
                 get: { router.playing.map(PlayingID.init) },
                 set: { router.playing = $0?.id }
             )) { playing in
-                if ProcessInfo.processInfo.arguments.contains("-noZoom") {
-                    PlayerView(curioID: playing.id, store: app.store)
-                } else {
-                    PlayerView(curioID: playing.id, store: app.store)
-                        .navigationTransition(.zoom(sourceID: playing.id, in: zoom))
-                }
+                PlayerView(curioID: playing.id, store: app.store)
+                    .navigationTransition(.zoom(sourceID: playing.id, in: zoom))
             }
             // PHASE2: real onboarding (3 poster pages). The flag and this hook stay.
             .fullScreenCover(isPresented: Binding(get: { !settings.hasOnboarded }, set: { settings.hasOnboarded = !$0 })) {

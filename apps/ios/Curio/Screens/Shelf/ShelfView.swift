@@ -87,7 +87,7 @@ private struct SectionHeader: View {
                 .display(24, weight: 750, width: 85, relativeTo: .title2)
                 .foregroundStyle(Theme.ink)
             Spacer()
-            MonoLabel(text: count == 1 ? "1 piece" : "\(count) pieces")
+            MonoLabel(text: count == 0 ? "Nothing yet" : count == 1 ? "1 piece" : "\(count) pieces")
         }
         .padding(.bottom, Space.m)
         .overlay(alignment: .bottom) {
@@ -145,6 +145,7 @@ struct CoverCard: View {
 struct MakeBar: View {
     let action: () -> Void
     @State private var caretOn = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: {
@@ -158,7 +159,8 @@ struct MakeBar: View {
                         .frame(width: 2, height: 20)
                         .opacity(caretOn ? 1 : 0)
                     Text("Describe a game or tiny app…")
-                        .font(.system(size: 16, weight: .regular))
+                        .font(.body)
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                         .foregroundStyle(Theme.ink2)
                         .lineLimit(1)
                 }
@@ -171,7 +173,7 @@ struct MakeBar: View {
             }
             .padding(.leading, Space.l + 2)
             .padding(.trailing, Space.s)
-            .frame(height: 62)
+            .frame(minHeight: 62)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
             .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
@@ -191,8 +193,9 @@ struct MakeBar: View {
         .accessibilityLabel("Make something")
         .accessibilityHint("Describe a game or tiny app")
         .accessibilityIdentifier("makeBar")
-        .task {
-            while !Task.isCancelled {
+        .task(id: reduceMotion) {
+            caretOn = true
+            while !reduceMotion && !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(560))
                 caretOn.toggle()
             }

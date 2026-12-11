@@ -9,67 +9,47 @@ import UIKit
 /// - Pauses (`hostkit.onPause`) while a sheet is up or the app is in the background.
 /// - Reloads when the curio's current take changes (Change sheet restores/creates takes).
 /// - Captures a thumbnail for the current take after ~2s of play if it has none.
+///
+/// The chrome (capsule, error chip) lives in UIKit above the WKWebView (`PlayerSurface`):
+/// SwiftUI views layered over the web view in a ZStack never received taps — WebKit took them.
 struct PlayerView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let curioID: UUID
-    @State private var runtime: CurioRuntime
+    let store: CurioStore
+    @State private var box = RuntimeBox()
     @State private var chromeDimmed = false
     @State private var chromeTimer: Task<Void, Never>?
     @State private var dragDistance: CGFloat = 0
     @State private var edgePan = EdgePanHandler()
     @State private var errorChip: RuntimeError?
 
-    init(curioID: UUID, store: CurioStore) {
-        self.curioID = curioID
-        let insets = UIApplication.shared.keyWindowSafeArea
-        _runtime = State(initialValue: CurioRuntime(resolve: { host, path in
-            guard path == "/" || path == "/index.html", let id = UUID(uuidString: host),
-                  let data = try? store.currentHTML(for: id) else { return nil }
-            return CurioSchemeHandler.Resource(data: data)
-        }, safeArea: insets))
-    }
-
     private var curio: Curio? { app.store.curio(curioID) }
+    private var runtime: CurioRuntime { box.runtime(store: store) }
 
     var body: some View {
-        let background = curio.flatMap { $0.cover.palette.first }.flatMap { Color(hexString: $0) } ?? .black
-        ZStack(alignment: .topLeading) {
-            background.ignoresSafeArea()
-            CurioWebView(runtime: runtime)
-                .ignoresSafeArea()
-                .opacity(runtime.isLoaded ? 1 : 0)
-                .animation(.easeOut(duration: 0.25), value: runtime.isLoaded)
-                .accessibilityIdentifier("player.web")
-
-            // The status bar is hidden, so the band beside the Dynamic Island is free: games keep
-            // their HUD below the safe-area top, and the capsule sits above it instead of on it.
-            controls
-                .padding(.leading, Space.l)
-                .padding(.top, capsuleTop)
-                .ignoresSafeArea()
-
-            if let errorChip {
-                VStack {
-                    Spacer()
-                    ErrorChip(onFix: {
-                        app.router.presentChange(for: curioID, prefill: errorChip.fixInstruction)
-                    }, onDismiss: {
-                        withAnimation(Motion.spring) { self.errorChip = nil }
-                    })
-                    .padding(.bottom, Space.l)
-                }
-                .frame(maxWidth: .infinity)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+        let background = curio.flatMap { $0.cover.palette.first }.flatMap { UIColor.parseHex($0) }.map { UIColor(hex: $0) } ?? .black
+        PlayerSurface(
+            runtime: runtime,
+            background: background,
+            capsuleTop: capsuleTop,
+            capsule: AnyView(capsule),
+            chip: errorChip.map { err in
+                AnyView(ErrorChip(onFix: {
+                    app.router.presentChange(for: curioID, prefill: err.fixInstruction)
+                }, onDismiss: {
+                    errorChip = nil
+                }))
             }
-        }
+        )
+        .ignoresSafeArea()
         .scaleEffect(1 - min(dragDistance, 160) / 160 * 0.06, anchor: .bottom)
         .offset(y: min(dragDistance, 160) * 0.35)
         .statusBarHidden(true)
-        .persistentSystemOverlays(ProcessInfo.processInfo.arguments.contains("-noDefer") ? .automatic : .hidden)
-        .defersSystemGestures(on: ProcessInfo.processInfo.arguments.contains("-noDefer") ? [] : .all)
+        .persistentSystemOverlays(.hidden)
+        .defersSystemGestures(on: .all)
         .interactiveDismissDisabled(true)
         .toastHost(app.toasts, isActive: app.router.activeScope == .player)
         .sheet(item: app.router.sheetBinding(for: .player)) { sheet in
@@ -91,8 +71,7 @@ struct PlayerView: View {
             phase == .active && app.router.sheet == nil ? runtime.resume() : runtime.pause()
         }
         .onChange(of: runtime.lastError) { _, err in
-            guard let err else { return }
-            withAnimation(Motion.spring) { errorChip = err }
+            if let err { errorChip = err }
         }
         .onChange(of: app.store.curio(curioID) == nil) { _, gone in
             if gone { app.router.closePlayer() }
@@ -101,30 +80,29 @@ struct PlayerView: View {
 
     // MARK: Chrome
 
-    /// Centres the 36pt capsule in the top safe-area band (island row); falls back to 8pt.
+    /// The status bar is hidden, so the band beside the Dynamic Island is free: games keep their
+    /// HUD below the safe-area top, and the capsule sits in that band instead of on the HUD.
     private var capsuleTop: CGFloat {
         let top = UIApplication.shared.keyWindowSafeArea.top
-        return top + 4 // EXPERIMENT
-        // return top >= 44 ? max(6, (top - 36) / 2 - 2) : 8
+        return top >= 44 ? max(6, (top - 36) / 2 - 2) : 8
     }
 
-    private var controls: some View {
+    private var capsule: some View {
         HStack(spacing: 0) {
             capsuleButton("xmark", label: "Close", id: "player.close") { close() }
-            Rectangle().fill(Theme.paper.opacity(0.18)).frame(width: 1, height: 18)
+            Rectangle().fill(Color.white.opacity(0.16)).frame(width: 1, height: 18)
             capsuleButton("pencil", label: "Change", id: "player.change") {
                 app.router.presentChange(for: curioID)
             }
         }
         .background(Color(hex: 0x17150F, opacity: 0.62), in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
         .opacity(chromeDimmed ? 0.3 : 1)
         .animation(.easeInOut(duration: reduceMotion ? 0 : 0.5), value: chromeDimmed)
     }
 
     private func capsuleButton(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
         Button {
-            NSLog("CURIO-CAPSULE tap \(id)")
             wakeChrome()
             action()
         } label: {
@@ -160,7 +138,7 @@ struct PlayerView: View {
         // WebKit's deferring recognizers block native gestures attached inside the web view.
         Task {
             try? await Task.sleep(for: .milliseconds(100))
-            guard let window = runtime.webView.window, !ProcessInfo.processInfo.arguments.contains("-noEdgePan") else { return }
+            guard let window = runtime.webView.window else { return }
             edgePan.install(on: window,
                             canBegin: { app.router.sheet == nil && app.router.playing == curioID },
                             onChange: { dragDistance = max(0, $0) },
@@ -172,7 +150,6 @@ struct PlayerView: View {
     }
 
     private func close() {
-        NSLog("CURIO-CAPSULE close() playing=\(String(describing: app.router.playing))")
         runtime.pause()
         Haptics.tap()
         app.router.closePlayer()
@@ -186,6 +163,111 @@ struct PlayerView: View {
                   let image = await runtime.snapshot() else { return }
             app.store.saveThumbnail(image, for: curioID, take: take)
         }
+    }
+}
+
+/// Creates the player's runtime (a whole WKWebView) once, on first use.
+@MainActor
+final class RuntimeBox {
+    private var runtime: CurioRuntime?
+
+    func runtime(store: CurioStore) -> CurioRuntime {
+        if let runtime { return runtime }
+        let made = CurioRuntime(resolve: { host, path in
+            guard path == "/" || path == "/index.html", let id = UUID(uuidString: host),
+                  let data = try? store.currentHTML(for: id) else { return nil }
+            return CurioSchemeHandler.Resource(data: data)
+        }, safeArea: UIApplication.shared.keyWindowSafeArea)
+        runtime = made
+        return made
+    }
+}
+
+// MARK: - UIKit surface
+
+/// The web view with the chrome in front of it, as UIKit siblings sized to their content.
+/// (A full-screen pass-through overlay would also work, but content-sized views can't
+/// accidentally swallow game touches.)
+struct PlayerSurface: UIViewRepresentable {
+    let runtime: CurioRuntime
+    let background: UIColor
+    let capsuleTop: CGFloat
+    let capsule: AnyView
+    let chip: AnyView?
+
+    final class Coordinator {
+        let capsuleHost = UIHostingController(rootView: AnyView(EmptyView()))
+        let chipHost = UIHostingController(rootView: AnyView(EmptyView()))
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> PlayerContainerView {
+        let c = context.coordinator
+        for host in [c.capsuleHost, c.chipHost] {
+            host.view.backgroundColor = .clear
+            host.safeAreaRegions = []
+            host.sizingOptions = [.intrinsicContentSize]
+        }
+        return PlayerContainerView(webView: runtime.webView, capsule: c.capsuleHost.view, chip: c.chipHost.view)
+    }
+
+    func updateUIView(_ view: PlayerContainerView, context: Context) {
+        let c = context.coordinator
+        c.capsuleHost.rootView = capsule
+        c.chipHost.rootView = chip ?? AnyView(EmptyView())
+        view.backgroundColor = background
+        view.capsuleTop = capsuleTop
+        view.showsChip = chip != nil
+        view.webLoaded = runtime.isLoaded
+        view.setNeedsLayout()
+    }
+}
+
+final class PlayerContainerView: UIView {
+    let webView: UIView
+    let capsule: UIView
+    let chip: UIView
+    var capsuleTop: CGFloat = 8
+    var showsChip = false {
+        didSet {
+            guard showsChip != oldValue else { return }
+            UIView.animate(withDuration: 0.25) { self.chip.alpha = self.showsChip ? 1 : 0 }
+        }
+    }
+    var webLoaded = false {
+        didSet {
+            guard webLoaded != oldValue else { return }
+            UIView.animate(withDuration: 0.25) { self.webView.alpha = self.webLoaded ? 1 : 0 }
+        }
+    }
+
+    init(webView: UIView, capsule: UIView, chip: UIView) {
+        self.webView = webView
+        self.capsule = capsule
+        self.chip = chip
+        super.init(frame: .zero)
+        webView.alpha = 0
+        chip.alpha = 0
+        addSubview(webView)
+        addSubview(capsule)
+        addSubview(chip)
+        webView.accessibilityIdentifier = "player.web"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        webView.frame = bounds
+        let capSize = capsule.sizeThatFits(CGSize(width: bounds.width, height: 100))
+        capsule.frame = CGRect(x: Space.l, y: capsuleTop, width: capSize.width, height: capSize.height)
+        let chipSize = chip.sizeThatFits(CGSize(width: bounds.width - 40, height: 100))
+        chip.frame = CGRect(x: (bounds.width - chipSize.width) / 2,
+                            y: bounds.height - safeAreaInsets.bottom - Space.l - chipSize.height,
+                            width: chipSize.width, height: chipSize.height)
+        chip.isHidden = !showsChip
     }
 }
 
@@ -221,10 +303,11 @@ private struct ErrorChip: View {
         }
         .background(Color(hex: 0x17150F, opacity: 0.86), in: Capsule())
         .buttonStyle(PressStyle())
+        .fixedSize()
     }
 }
 
-/// A pan on the web view that only begins near the top edge, never cancels the game's touches,
+/// A window-level pan that only begins near the top edge, never cancels the game's touches,
 /// and reports how far down it has been dragged.
 @MainActor
 final class EdgePanHandler: NSObject, UIGestureRecognizerDelegate {

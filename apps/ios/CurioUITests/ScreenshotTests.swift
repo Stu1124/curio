@@ -80,8 +80,6 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed, "player closed")
         sleep(1)
 
-        openAndCloseMenu(app, shotName: "03-context-menu")
-
         // Settings.
         el(app, "shelf.settings").tap()
         XCTAssertTrue(el(app, "settings.done").waitForExistence(timeout: 5))
@@ -93,6 +91,10 @@ final class ScreenshotTests: XCTestCase {
         app.swipeUp()
         sleep(1)
         shot("06-settings-debug")
+        el(app, "settings.done").tap()
+        sleep(1)
+
+        openAndCloseMenu(app, shotName: "03-context-menu")
     }
 
     @MainActor func testDark() throws {
