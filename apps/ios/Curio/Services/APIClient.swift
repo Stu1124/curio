@@ -167,7 +167,13 @@ final class APIClient {
         try await json(request("v1/account"), as: Account.self)
     }
 
-    /// PHASE2: share links.
+    /// Asks the server to stop a running job (aborted, never charged).
+    func cancelJob(id: String) async throws {
+        nonisolated struct Reply: Decodable, Sendable { var ok: Bool? }
+        _ = try await json(request("v1/jobs/\(id)/cancel", method: "POST"), as: Reply.self)
+    }
+
+    /// Share link for the current take (Pro). A free account gets `.http(402, paywall)`.
     func share(html: String, meta: CurioMeta) async throws -> ShareResult {
         struct Body: Encodable { var html: String; var meta: CurioMeta }
         return try await json(request("v1/share", method: "POST", json: Body(html: html, meta: meta)), as: ShareResult.self)

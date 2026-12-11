@@ -190,6 +190,8 @@ struct Toast: Equatable, Identifiable {
     var label: String?   // mono prefix, e.g. "TAKE 4"
     var text: String
     var isError = false
+    /// Shows a small spinner (e.g. "Making a link…").
+    var isBusy = false
 }
 
 @Observable
@@ -197,8 +199,8 @@ final class ToastCenter {
     private(set) var current: Toast?
     private var dismissTask: Task<Void, Never>?
 
-    func show(_ text: String, label: String? = nil, isError: Bool = false, duration: Duration = .seconds(2.8)) {
-        let toast = Toast(label: label, text: text, isError: isError)
+    func show(_ text: String, label: String? = nil, isError: Bool = false, isBusy: Bool = false, duration: Duration = .seconds(2.8)) {
+        let toast = Toast(label: label, text: text, isError: isError, isBusy: isBusy)
         withAnimation(Motion.spring) { current = toast }
         dismissTask?.cancel()
         dismissTask = Task { [weak self] in
@@ -218,6 +220,9 @@ struct ToastView: View {
     let toast: Toast
     var body: some View {
         HStack(spacing: Space.s) {
+            if toast.isBusy {
+                ProgressView().controlSize(.small).tint(Theme.paper)
+            }
             if let label = toast.label {
                 Text(label).mono(10.5, weight: .semibold)
                     .foregroundStyle(toast.isError ? Theme.signal : Theme.paper.opacity(0.6))

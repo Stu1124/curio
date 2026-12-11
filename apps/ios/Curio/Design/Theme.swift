@@ -77,15 +77,17 @@ extension Color {
 }
 
 extension UIColor {
-    convenience init(hex: UInt32, opacity: CGFloat = 1) {
+    nonisolated convenience init(hex: UInt32, opacity: CGFloat = 1) {
         self.init(red: CGFloat((hex >> 16) & 0xFF) / 255,
                   green: CGFloat((hex >> 8) & 0xFF) / 255,
                   blue: CGFloat(hex & 0xFF) / 255,
                   alpha: opacity)
     }
 
-    convenience init(light: UInt32, dark: UInt32, opacity: CGFloat = 1) {
-        self.init { traits in
+    /// The provider runs wherever UIKit/SwiftUI resolve colours — including SwiftUI's async
+    /// render thread for animating views — so it must not be main-actor isolated.
+    nonisolated convenience init(light: UInt32, dark: UInt32, opacity: CGFloat = 1) {
+        self.init { @Sendable traits in
             UIColor(hex: traits.userInterfaceStyle == .dark ? dark : light, opacity: opacity)
         }
     }

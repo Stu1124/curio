@@ -62,7 +62,7 @@ struct RootView: View {
         @Bindable var settings = app.settings
         ShelfView(zoom: zoom)
             .toastHost(app.toasts, isActive: router.activeScope == .root && router.sheet == nil)
-            .sheet(item: router.sheetBinding(for: .root)) { sheet in
+            .sheet(item: router.sheetBinding(for: .root), onDismiss: { router.sheetDidDismiss() }) { sheet in
                 SheetHost(sheet: sheet)
             }
             .fullScreenCover(item: Binding(
@@ -72,7 +72,7 @@ struct RootView: View {
                 PlayerView(curioID: playing.id, store: app.store)
                     .navigationTransition(.zoom(sourceID: playing.id, in: zoom))
             }
-            // PHASE2: real onboarding (3 poster pages). The flag and this hook stay.
+            // First launch only (skipped with -skipOnboarding).
             .fullScreenCover(isPresented: Binding(get: { !settings.hasOnboarded }, set: { settings.hasOnboarded = !$0 })) {
                 OnboardingView()
             }

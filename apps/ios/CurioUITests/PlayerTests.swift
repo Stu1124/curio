@@ -5,7 +5,8 @@ import XCTest
 final class PlayerTests: XCTestCase {
     @MainActor private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetState", "-skipOnboarding", "-seedFixtures", "-appearance", "light"] + extra
+        // -demoAPI: changes (Fix it auto-sends) are answered in-process; nothing reaches a real API.
+        app.launchArguments = ["-resetState", "-skipOnboarding", "-seedFixtures", "-appearance", "light", "-demoAPI"] + extra
         app.launch()
         return app
     }
@@ -77,11 +78,25 @@ final class PlayerTests: XCTestCase {
         let png = XCUIScreen.main.screenshot().pngRepresentation
         try? png.write(to: URL(filePath: "/tmp/curio-shots/07-player-error-chip.png"))
         fix.tap()
-        let field = app.textFields["change.field"].exists ? app.textFields["change.field"] : app.textViews["change.field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "Fix it opens the Change sheet")
-        XCTAssertTrue((field.value as? String ?? "").contains("missingScoreBoard"), "prefilled with the error: \(String(describing: field.value))")
+        // One tap: the sheet opens already working on the fix, with the error as the instruction.
+        let working = app.descendants(matching: .any)["change.working"].firstMatch
+        XCTAssertTrue(working.waitForExistence(timeout: 5), "Fix it opens the Change sheet and sends")
+        XCTAssertTrue(working.label.contains("missingScoreBoard"), "sent the error: \(working.label)")
+        XCTAssertTrue(app.buttons["change.stop"].exists, "Stop is there while it works")
+
+        // It lands: the sheet closes, the game reloads on take 3, the slip offers Undo.
+        let undo = app.buttons["player.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 15), "landed slip with Undo")
+        let landed = XCUIScreen.main.screenshot().pngRepresentation
+        try? landed.write(to: URL(filePath: "/tmp/curio-shots/64-player-landed.png"))
+        XCTAssertFalse(app.buttons["player.fixIt"].exists, "error chip cleared on the new take")
+
+        // Undo goes back to take 2 (the broken one): its error shows again.
+        undo.tap()
+        XCTAssertTrue(app.buttons["player.fixIt"].waitForExistence(timeout: 8), "undo restored the broken take")
 
         // Restore take 1 from the sheet: the player reloads under it, the chip clears.
+        app.buttons["player.change"].tap()
         let take1 = app.descendants(matching: .any)["take.1"].firstMatch
         XCTAssertTrue(take1.waitForExistence(timeout: 5))
         take1.tap()

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Curio local dev.
-#   scripts/dev.sh             API (+ iOS app, once that section is filled in)
+#   scripts/dev.sh             API + build, install and launch the app on the simulator
 #   scripts/dev.sh --api-only  just the API on http://0.0.0.0:8787
 #
 # Writes services/api/.dev.vars from KeyPocket (never printed), adds dev-only
@@ -57,10 +57,34 @@ npx wrangler dev --port 8787 --ip 0.0.0.0 &
 WRANGLER_PID=$!
 trap 'kill "$WRANGLER_PID" 2>/dev/null || true' EXIT INT TERM
 
-# ---- iOS app (TODO: owned by the iOS side) ------------------------------------
-# Build, install and launch Curio on the simulator here, pointing it at
-# http://<this Mac's LAN IP>:8787. Sim: iPhone 18 Pro F64F063A-68F8-4471-BD0F-EDFF726A3E26.
-# Never pass -derivedDataPath inside ~/Documents (TCC hang).
+# ---- iOS app -----------------------------------------------------------------------
+# Generates the project, builds Debug, installs and launches Curio on the simulator.
+# The simulator shares the Mac's network, so the Debug build's http://localhost:8787 reaches
+# the wrangler above. Default DerivedData only: never pass -derivedDataPath inside
+# ~/Documents (simulator UI tests hang on TCC).
+IOS="$ROOT/apps/ios"
+SIM="${CURIO_SIM:-F64F063A-68F8-4471-BD0F-EDFF726A3E26}"   # iPhone 18 Pro
+BUNDLE_ID="com.aristu.curio"
+
+(cd "$IOS" && xcodegen generate --quiet)
+xcrun simctl boot "$SIM" 2>/dev/null || true   # already booted is fine
+open -a Simulator --args -CurrentDeviceUDID "$SIM"
+xcrun simctl bootstatus "$SIM" -b >/dev/null
+
+echo "building Curio (Debug) for $SIM…"
+xcodebuild build -project "$IOS/Curio.xcodeproj" -scheme Curio -configuration Debug \
+  -destination "id=$SIM" -quiet
+PRODUCTS="$(xcodebuild -project "$IOS/Curio.xcodeproj" -scheme Curio -configuration Debug \
+  -destination "id=$SIM" -showBuildSettings 2>/dev/null | awk -F' = ' '/ BUILT_PRODUCTS_DIR /{print $2; exit}')"
+xcrun simctl install "$SIM" "$PRODUCTS/Curio.app"
+
+# Launch once the API answers, so the first account call succeeds.
+for _ in $(seq 1 60); do
+  curl -fsS http://localhost:8787/health >/dev/null 2>&1 && break
+  sleep 1
+done
+xcrun simctl launch --terminate-running-process "$SIM" "$BUNDLE_ID" >/dev/null
+echo "Curio is running on the simulator; API on http://localhost:8787 (Ctrl-C stops both)"
 # ------------------------------------------------------------------------------
 
 wait "$WRANGLER_PID"

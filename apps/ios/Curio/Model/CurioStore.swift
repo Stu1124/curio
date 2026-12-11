@@ -172,6 +172,8 @@ final class CurioStore {
         var copy = src
         copy.id = UUID()
         copy.title = Self.copyTitle(src.title)
+        // Same palette and pattern, new composition: the copy shouldn't look identical on the shelf.
+        copy.cover.seed = CoverSeed(String(Int64.random(in: 1...2_147_483_647)))
         copy.isStarter = false
         copy.starterSlug = nil
         copy.createdAt = .now

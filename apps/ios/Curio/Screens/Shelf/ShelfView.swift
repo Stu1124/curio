@@ -13,14 +13,20 @@ struct ShelfView: View {
     var body: some View {
         let yours = app.store.yours
         let starters = app.store.starters
+        // A make in flight (or one that stopped) sits at the front of "Yours" as a printing cover.
+        let printing = app.jobs.state.flatMap { $0.kind == .make && $0.stage != .done ? $0 : nil }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
                     .padding(.bottom, Space.xl)
 
-                SectionHeader(title: "Yours", count: yours.count)
+                SectionHeader(title: "Yours", count: yours.count, printing: printing != nil)
                 LazyVGrid(columns: columns, spacing: Space.xl + 2) {
-                    if yours.isEmpty {
+                    if let printing {
+                        PrintingCard(state: printing) { app.router.presentWorkbench() }
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    }
+                    if yours.isEmpty && printing == nil {
                         Button { app.router.presentWorkbench() } label: {
                             VStack(alignment: .leading, spacing: Space.s) {
                                 EmptyCover(text: "Your first one goes here")
@@ -52,6 +58,7 @@ struct ShelfView: View {
             .padding(.horizontal, Space.gutter)
             .padding(.bottom, 132) // room for the Make bar
             .animation(Motion.spring, value: yours.map(\.id))
+            .animation(Motion.spring, value: printing == nil)
             .animation(Motion.spring, value: starters.map(\.id))
         }
         .scrollIndicators(.hidden)
@@ -81,13 +88,21 @@ struct ShelfView: View {
 private struct SectionHeader: View {
     let title: String
     let count: Int
+    var printing = false
+
+    private var countText: String {
+        let pieces = count == 0 ? "Nothing yet" : count == 1 ? "1 piece" : "\(count) pieces"
+        guard printing else { return pieces }
+        return count == 0 ? "1 printing" : "\(pieces) · 1 printing"
+    }
+
     var body: some View {
         HStack(alignment: .lastTextBaseline, spacing: Space.s) {
             Text(title)
                 .display(24, weight: 750, width: 85, relativeTo: .title2)
                 .foregroundStyle(Theme.ink)
             Spacer()
-            MonoLabel(text: count == 0 ? "Nothing yet" : count == 1 ? "1 piece" : "\(count) pieces")
+            MonoLabel(text: countText)
         }
         .padding(.bottom, Space.m)
         .overlay(alignment: .bottom) {
@@ -141,6 +156,42 @@ struct CoverCard: View {
     }
 }
 
+/// The make in flight, on the shelf: its cover printing in, "PRINTING · 42%". Tap reopens Build.
+private struct PrintingCard: View {
+    let state: JobRunner.State
+    let open: () -> Void
+
+    private var stopped: Bool { state.stage == .failed && !state.resumable }
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: Space.s + 1) {
+                PrintingCover(state: state, compact: true)
+                    .saturation(stopped ? 0 : 1)
+                    .opacity(stopped ? 0.55 : 1)
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(stopped ? Theme.ink3 : Theme.signal)
+                        .frame(width: 6, height: 6)
+                    MonoLabel(text: label, color: stopped ? Theme.ink2 : Theme.ink)
+                }
+                .padding(.leading, 2)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle(scale: 0.965))
+        .accessibilityLabel(stopped ? "A build stopped. Tap to see it." : "\(state.meta?.title ?? "A new curio") is printing, \(Int(state.progress * 100)) percent")
+        .accessibilityIdentifier("shelf.printing")
+    }
+
+    private var label: String {
+        if stopped { return "Didn't finish · Tap" }
+        if state.resumable { return "Reconnecting" }
+        if state.stage == .connecting || state.stage == .thinking { return "Planning" }
+        return "Printing · \(Int(state.progress * 100))%"
+    }
+}
+
 /// Floating paper slip that opens the Workbench.
 struct MakeBar: View {
     let action: () -> Void
@@ -158,11 +209,14 @@ struct MakeBar: View {
                         .fill(Theme.signal)
                         .frame(width: 2, height: 20)
                         .opacity(caretOn ? 1 : 0)
-                    Text("Describe a game or tiny app…")
-                        .font(.body)
-                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                        .foregroundStyle(Theme.ink2)
-                        .lineLimit(1)
+                    // Long form when it fits, then a shorter one, then wrap — never truncate.
+                    ViewThatFits(in: .horizontal) {
+                        placeholder("Describe a game or tiny app…")
+                        placeholder("Describe a game…")
+                        placeholder("Make something").fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(Theme.ink2)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "plus")
@@ -181,6 +235,10 @@ struct MakeBar: View {
             .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
         .buttonStyle(PressStyle(scale: 0.975))
+        // On the button itself, so its frame is the slip and not the fade behind it.
+        .accessibilityLabel("Make something")
+        .accessibilityHint("Describe a game or tiny app")
+        .accessibilityIdentifier("makeBar")
         .padding(.horizontal, Space.gutter - 4)
         .padding(.bottom, Space.s)
         .background(alignment: .bottom) {
@@ -189,16 +247,20 @@ struct MakeBar: View {
                 .frame(height: 150)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
-        .accessibilityLabel("Make something")
-        .accessibilityHint("Describe a game or tiny app")
-        .accessibilityIdentifier("makeBar")
-        .task(id: reduceMotion) {
-            caretOn = true
-            while !reduceMotion && !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(560))
-                caretOn.toggle()
-            }
+        .task(id: reduceMotion) { await blink() }
+    }
+
+    private func placeholder(_ text: String) -> some View {
+        Text(text).font(.body).lineLimit(text == "Make something" ? 2 : 1)
+    }
+
+    private func blink() async {
+        caretOn = true
+        while !reduceMotion && !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(560))
+            caretOn.toggle()
         }
     }
 }

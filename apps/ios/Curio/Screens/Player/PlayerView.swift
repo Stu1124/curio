@@ -37,13 +37,7 @@ struct PlayerView: View {
             background: background,
             capsuleTop: capsuleTop,
             capsule: AnyView(capsule),
-            chip: errorChip.map { err in
-                AnyView(ErrorChip(onFix: {
-                    app.router.presentChange(for: curioID, prefill: err.fixInstruction)
-                }, onDismiss: {
-                    errorChip = nil
-                }))
-            }
+            chip: chip
         )
         .ignoresSafeArea()
         .scaleEffect(1 - min(dragDistance, 160) / 160 * 0.06, anchor: .bottom)
@@ -53,8 +47,16 @@ struct PlayerView: View {
         .defersSystemGestures(on: .all)
         .interactiveDismissDisabled(true)
         .toastHost(app.toasts, isActive: app.router.activeScope == .player)
-        .sheet(item: app.router.sheetBinding(for: .player)) { sheet in
+        .sheet(item: app.router.sheetBinding(for: .player), onDismiss: { app.router.sheetDidDismiss() }) { sheet in
             SheetHost(sheet: sheet)
+        }
+        .onChange(of: visibleLanded?.id) { _, id in
+            guard let id else { return }
+            // The slip stays a few seconds, long enough to reach Undo.
+            Task {
+                try? await Task.sleep(for: .seconds(6))
+                if app.landedTake?.id == id { app.landedTake = nil }
+            }
         }
         .onAppear(perform: start)
         .onDisappear {
@@ -90,6 +92,34 @@ struct PlayerView: View {
 
     // MARK: Chrome
 
+    /// A take that just landed here, once the Change sheet is out of the way.
+    private var visibleLanded: AppModel.LandedTake? {
+        guard app.router.sheet == nil, let landed = app.landedTake, landed.curioID == curioID else { return nil }
+        return landed
+    }
+
+    /// The bottom slip: a landed take (with Undo) wins over the error chip.
+    private var chip: AnyView? {
+        if let landed = visibleLanded {
+            return AnyView(LandedSlip(landed: landed, onUndo: landed.previous.map { prev in
+                {
+                    app.landedTake = nil
+                    app.restoreTake(prev, of: curioID)
+                    app.toasts.show("Back to the last one", label: "TAKE \(prev)")
+                }
+            }, onDismiss: { app.landedTake = nil }))
+        }
+        if let err = errorChip {
+            return AnyView(ErrorChip(onFix: {
+                // One tap: the sheet opens already working on the fix (Stop is right there).
+                app.router.presentChange(for: curioID, prefill: err.fixInstruction, autoSend: true)
+            }, onDismiss: {
+                errorChip = nil
+            }))
+        }
+        return nil
+    }
+
     /// The status bar is hidden, so the band beside the Dynamic Island is free: games keep their
     /// HUD below the safe-area top, and the capsule sits in that band instead of on the HUD.
     private var capsuleTop: CGFloat {
@@ -100,14 +130,18 @@ struct PlayerView: View {
     private var capsule: some View {
         HStack(spacing: 0) {
             capsuleButton("xmark", label: "Close", id: "player.close") { close() }
-            Rectangle().fill(Color.white.opacity(0.16)).frame(width: 1, height: 18)
+            Rectangle().fill(Color.white.opacity(0.18)).frame(width: 1, height: 18)
             capsuleButton("pencil", label: "Change", id: "player.change") {
                 app.router.presentChange(for: curioID)
             }
         }
-        .background(Color(hex: 0x17150F, opacity: 0.62), in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
-        .opacity(chromeDimmed ? 0.3 : 1)
+        // Ink with a light hairline and a soft shadow: reads on pale games (the ink) and on dark
+        // ones (the hairline + shadow), and still shows at the dimmed 45%.
+        .background(Color(hex: 0x17150F, opacity: 0.8), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color(hex: 0xFBF8F2, opacity: 0.22), lineWidth: 1).allowsHitTesting(false))
+        .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
+        .padding(8) // room for the shadow inside the hosting view
+        .opacity(chromeDimmed ? 0.45 : 1)
         .animation(.easeInOut(duration: reduceMotion ? 0 : 0.5), value: chromeDimmed)
     }
 
@@ -273,7 +307,8 @@ final class PlayerContainerView: UIView {
         super.layoutSubviews()
         webView.frame = bounds
         let capSize = capsule.sizeThatFits(CGSize(width: bounds.width, height: 100))
-        capsule.frame = CGRect(x: Space.l, y: capsuleTop, width: capSize.width, height: capSize.height)
+        // The capsule view carries 8pt of padding for its shadow.
+        capsule.frame = CGRect(x: Space.l - 8, y: capsuleTop - 8, width: capSize.width, height: capSize.height)
         let chipSize = chip.sizeThatFits(CGSize(width: bounds.width - 40, height: 100))
         chip.frame = CGRect(x: (bounds.width - chipSize.width) / 2,
                             y: bounds.height - safeAreaInsets.bottom - Space.l - chipSize.height,
@@ -315,6 +350,52 @@ private struct ErrorChip: View {
         .background(Color(hex: 0x17150F, opacity: 0.86), in: Capsule())
         .buttonStyle(PressStyle())
         .fixedSize()
+    }
+}
+
+/// "TAKE 4 · Made the ball faster · Undo" — the take that just landed, over the game.
+private struct LandedSlip: View {
+    let landed: AppModel.LandedTake
+    let onUndo: (() -> Void)?
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: Space.s) {
+                Text("Take \(landed.take)")
+                    .mono(10.5, weight: .semibold)
+                    .foregroundStyle(Color(hex: 0xFBF8F2, opacity: 0.6))
+                Text(landed.summary)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Color(hex: 0xFBF8F2))
+                    .lineLimit(1)
+            }
+            .padding(.leading, Space.l)
+            .padding(.trailing, Space.s)
+            .frame(height: 42)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onDismiss)
+            if let onUndo {
+                Rectangle().fill(Color.white.opacity(0.16)).frame(width: 1, height: 18)
+                Button(action: onUndo) {
+                    Text("Undo")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Theme.signal)
+                        .padding(.horizontal, Space.l)
+                        .frame(height: 42)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityIdentifier("player.undo")
+            }
+        }
+        .background(Color(hex: 0x17150F, opacity: 0.9), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color(hex: 0xFBF8F2, opacity: 0.18), lineWidth: 1).allowsHitTesting(false))
+        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+        .frame(maxWidth: 340)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("player.landed")
     }
 }
 

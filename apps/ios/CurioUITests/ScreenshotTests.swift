@@ -11,7 +11,7 @@ final class ScreenshotTests: XCTestCase {
 
     @MainActor private func launch(_ extra: [String] = [], seed: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetState", "-skipOnboarding"] + (seed ? ["-seedFixtures"] : []) + extra
+        app.launchArguments = ["-resetState", "-skipOnboarding", "-demoAPI"] + (seed ? ["-seedFixtures"] : []) + extra
         app.launch()
         return app
     }
@@ -129,6 +129,151 @@ final class ScreenshotTests: XCTestCase {
         sleep(2)
         shot("21-settings-xxl")
     }
+
+    // MARK: Phase 2 screens (all on -demoAPI: canned, timed streams; no network, no spend)
+
+    /// Polls until `element.label` satisfies `match` (labels change as a build streams).
+    @MainActor private func waitForLabel(_ element: XCUIElement, timeout: TimeInterval, _ match: (String) -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if element.exists && match(element.label) { return true }
+            usleep(150_000)
+        }
+        return false
+    }
+
+    /// Workbench → Build (start, mid, done) → Player → shelf, in one appearance.
+    @MainActor private func makeFlow(_ appearance: String, prefix: Int) {
+        let app = launch(["-appearance", appearance, "-demoBuildSeconds", "16"], seed: false)
+        XCTAssertTrue(el(app, "makeBar").waitForExistence(timeout: 10))
+        el(app, "makeBar").tap()
+        XCTAssertTrue(el(app, "workbench.editor").waitForExistence(timeout: 5))
+        sleep(1)
+        shot("\(prefix)-workbench-\(appearance)")
+
+        el(app, "idea.Keeper").tap()
+        sleep(1)
+        shot("\(prefix + 1)-workbench-idea-\(appearance)")
+
+        el(app, "workbench.make").tap()
+        XCTAssertTrue(el(app, "build").waitForExistence(timeout: 5), "Build screen")
+        usleep(700_000)
+        shot("\(prefix + 2)-build-start-\(appearance)")
+        XCTAssertTrue(waitForLabel(el(app, "build.steps"), timeout: 12) { $0.uppercased().contains("BOATS") || $0.uppercased().contains("SCORING") },
+                      "steps stream in")
+        shot("\(prefix + 3)-build-mid-\(appearance)")
+        XCTAssertTrue(waitForLabel(el(app, "build.elapsed"), timeout: 20) { $0.uppercased().hasPrefix("DONE") }, "done")
+        usleep(500_000)
+        shot("\(prefix + 4)-build-done-\(appearance)")
+
+        // Hands over to the Player by itself.
+        XCTAssertTrue(app.buttons["player.close"].waitForExistence(timeout: 8), "auto-transition into the Player")
+        sleep(2)
+        shot("\(prefix + 5)-player-new-\(appearance)")
+        app.buttons["player.close"].tap()
+        XCTAssertTrue(el(app, "cover.Harbor Light").waitForExistence(timeout: 5), "the new curio is on the shelf")
+        sleep(1)
+        shot("\(prefix + 6)-shelf-after-make-\(appearance)")
+    }
+
+    @MainActor func testMakeFlowLight() throws { makeFlow("light", prefix: 40) }
+    @MainActor func testMakeFlowDark() throws { makeFlow("dark", prefix: 50) }
+
+    @MainActor func testWorkbenchXXLAndPrintingTile() throws {
+        let app = launch(["-appearance", "light", "-demoBuildSeconds", "30",
+                          "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"], seed: false)
+        XCTAssertTrue(el(app, "makeBar").waitForExistence(timeout: 10))
+        el(app, "makeBar").tap()
+        XCTAssertTrue(el(app, "workbench.editor").waitForExistence(timeout: 5))
+        sleep(1)
+        shot("47-workbench-xxl")
+        el(app, "workbench.shuffle").tap()
+        sleep(1)
+        el(app, "workbench.make").tap()
+        XCTAssertTrue(el(app, "build.background").waitForExistence(timeout: 5))
+        sleep(3)
+        shot("48-build-xxl")
+        // Keep building in the background → the shelf shows a printing cover; tap returns to Build.
+        el(app, "build.background").tap()
+        let tile = el(app, "shelf.printing")
+        XCTAssertTrue(tile.waitForExistence(timeout: 5), "printing tile on the shelf")
+        sleep(2)
+        shot("49-shelf-printing-xxl")
+        tile.tap()
+        XCTAssertTrue(el(app, "build").waitForExistence(timeout: 5), "tile reopens the Build screen")
+        el(app, "build.cancel").tap()
+        XCTAssertTrue(el(app, "workbench.editor").waitForExistence(timeout: 5), "cancel returns to the editor")
+    }
+
+    @MainActor private func changeFlow(_ appearance: String, prefix: Int) {
+        let app = launch(["-appearance", appearance])
+        XCTAssertTrue(el(app, "cover.Lantern Drift").waitForExistence(timeout: 10))
+        el(app, "cover.Lantern Drift").tap()
+        XCTAssertTrue(app.buttons["player.change"].waitForExistence(timeout: 8))
+        sleep(2)
+        app.buttons["player.change"].tap()
+        XCTAssertTrue(el(app, "take.1").waitForExistence(timeout: 5))
+        sleep(1)
+        shot("\(prefix)-change-medium-\(appearance)")
+        // Chips sit in a horizontal scroll view inside the sheet; XCUITest sometimes calls them
+        // not hittable there, so tap the element's centre.
+        let chip = app.buttons["change.chip.Make it harder"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 3))
+        chip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(el(app, "change.working").waitForExistence(timeout: 5))
+        usleep(1_600_000)
+        shot("\(prefix + 1)-change-working-\(appearance)")
+        XCTAssertTrue(app.buttons["player.undo"].waitForExistence(timeout: 15), "landed slip")
+        usleep(400_000)
+        shot("\(prefix + 2)-player-landed-\(appearance)")
+        // Takes list at the large detent, with the new take on top.
+        app.buttons["player.change"].tap()
+        XCTAssertTrue(el(app, "take.4").waitForExistence(timeout: 5), "new take listed")
+        app.swipeUp()
+        sleep(1)
+        shot("\(prefix + 3)-change-takes-\(appearance)")
+    }
+
+    @MainActor func testChangeFlowLight() throws { changeFlow("light", prefix: 60) }
+    @MainActor func testChangeFlowDark() throws { changeFlow("dark", prefix: 65) }
+
+    @MainActor private func paywall(_ extra: [String], name: String) {
+        let app = launch(["-demoFreeMakes", "0"] + extra, seed: false)
+        XCTAssertTrue(el(app, "makeBar").waitForExistence(timeout: 10))
+        sleep(2) // account loads: 0 free makes
+        el(app, "makeBar").tap()
+        el(app, "idea.Keeper").tap()
+        el(app, "workbench.make").tap()
+        XCTAssertTrue(el(app, "paywall.headline").waitForExistence(timeout: 6), "no makes left → paywall")
+        sleep(3) // products + a turn of the cover fan
+        shot(name)
+    }
+
+    @MainActor func testPaywallLight() throws { paywall(["-appearance", "light"], name: "70-paywall-light") }
+    @MainActor func testPaywallDark() throws { paywall(["-appearance", "dark"], name: "71-paywall-dark") }
+    @MainActor func testPaywallXXL() throws {
+        paywall(["-appearance", "light", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"], name: "72-paywall-xxl")
+    }
+
+    @MainActor private func onboarding(_ appearance: String, prefix: Int) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-resetState", "-demoAPI", "-appearance", appearance]
+        app.launch()
+        XCTAssertTrue(el(app, "onboarding.next").waitForExistence(timeout: 10))
+        sleep(3)
+        shot("\(prefix)-onboarding-1-\(appearance)")
+        el(app, "onboarding.next").tap()
+        sleep(2)
+        shot("\(prefix + 1)-onboarding-2-\(appearance)")
+        el(app, "onboarding.next").tap()
+        sleep(2)
+        shot("\(prefix + 2)-onboarding-3-\(appearance)")
+        el(app, "onboarding.start").tap()
+        XCTAssertTrue(el(app, "makeBar").waitForExistence(timeout: 5), "ends on the Shelf")
+    }
+
+    @MainActor func testOnboardingLight() throws { onboarding("light", prefix: 80) }
+    @MainActor func testOnboardingDark() throws { onboarding("dark", prefix: 85) }
 
     @MainActor func testCoverLab() throws {
         let app = XCUIApplication()

@@ -17,7 +17,7 @@ final class ShelfActionsTests: XCTestCase {
 
     @MainActor func testDuplicateRenameExportDelete() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetState", "-skipOnboarding", "-seedFixtures", "-appearance", "light"]
+        app.launchArguments = ["-resetState", "-skipOnboarding", "-seedFixtures", "-appearance", "light", "-demoAPI"]
         app.launch()
 
         // Duplicate → toast + a new cover.

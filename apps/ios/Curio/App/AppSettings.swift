@@ -59,19 +59,33 @@ struct LaunchOptions {
     var runtimeProbe: String?
     /// DEBUG: open straight into the cover lab.
     var coverLab = false
+    /// DEBUG: `-debugTier free|pro` → x-curio-debug-tier (outranks a StoreKit entitlement on the server).
+    var debugTier: String?
+    /// DEBUG: `-apiBase http://…` overrides the API base URL.
+    var apiBase: String?
+    /// DEBUG: `-demoAPI` answers every API call in-process with canned, timed streams (no network,
+    /// no spend). `-demoBuildSeconds N` (default 8), `-demoFreeMakes N` (default 1).
+    var demoAPI = false
+    var demoBuildSeconds: Double = 8
+    var demoFreeMakes = 1
 
     static let current = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
 
     init(arguments: [String]) {
+        func value(_ flag: String) -> String? {
+            guard let i = arguments.firstIndex(of: flag), i + 1 < arguments.count else { return nil }
+            return arguments[i + 1]
+        }
         resetState = arguments.contains("-resetState")
         seedFixtures = arguments.contains("-seedFixtures")
         skipOnboarding = arguments.contains("-skipOnboarding")
         coverLab = arguments.contains("-coverLab")
-        if let i = arguments.firstIndex(of: "-appearance"), i + 1 < arguments.count {
-            appearance = Appearance(rawValue: arguments[i + 1])
-        }
-        if let i = arguments.firstIndex(of: "-runtimeProbe"), i + 1 < arguments.count {
-            runtimeProbe = arguments[i + 1]
-        }
+        demoAPI = arguments.contains("-demoAPI")
+        appearance = value("-appearance").flatMap(Appearance.init(rawValue:))
+        runtimeProbe = value("-runtimeProbe")
+        debugTier = value("-debugTier")
+        apiBase = value("-apiBase")
+        if let s = value("-demoBuildSeconds").flatMap(Double.init) { demoBuildSeconds = s }
+        if let n = value("-demoFreeMakes").flatMap(Int.init) { demoFreeMakes = n }
     }
 }

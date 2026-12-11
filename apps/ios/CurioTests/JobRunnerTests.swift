@@ -329,6 +329,78 @@ final class JobRunnerTests: XCTestCase {
         XCTAssertTrue(store.curios.isEmpty)
     }
 
+    /// Cancel after the job id is known: POST /v1/jobs/:id/cancel goes out right away.
+    @MainActor func testCancelTellsServer() async throws {
+        let (runner, _, _) = makeRunner()
+        MockURLProtocol.handler = { req, _ in
+            if req.url?.path.hasSuffix("/cancel") == true {
+                return .init(body: #"{"ok":true,"status":"error"}"#, contentType: "application/json")
+            }
+            // Only the job event, then nothing: the build is "in progress".
+            return .init(body: Self.sse([("job", #"{"id":"job-77"}"#), ("status", #"{"phase":"writing"}"#)]), chunkSize: 64)
+        }
+        runner.startMake(prompt: "x")
+        let deadline = Date().addingTimeInterval(3)
+        while runner.state?.jobID == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(runner.state?.jobID, "job-77")
+        runner.cancel()
+        XCTAssertNil(runner.state)
+        try await Task.sleep(for: .milliseconds(300))
+        let cancels = MockURLProtocol.requests.filter { $0.0.url?.path == "/v1/jobs/job-77/cancel" }
+        XCTAssertEqual(cancels.count, 1, "server cancel sent once")
+        XCTAssertEqual(cancels.first?.0.httpMethod, "POST")
+        XCTAssertEqual(cancels.first?.0.value(forHTTPHeaderField: "x-curio-device"), "device-123")
+    }
+
+    /// Cancel before the server has said which job it is: the cancel goes out once `job` arrives.
+    @MainActor func testCancelBeforeJobIDStillCancelsOnServer() async throws {
+        let (runner, store, _) = makeRunner()
+        MockURLProtocol.handler = { req, _ in
+            if req.url?.path.hasSuffix("/cancel") == true {
+                return .init(body: #"{"ok":true,"status":"error"}"#, contentType: "application/json")
+            }
+            Thread.sleep(forTimeInterval: 0.3) // the job event arrives after the cancel
+            return .init(body: Self.makeStream(jobID: "job-late"), chunkSize: 4096)
+        }
+        runner.startMake(prompt: "x")
+        runner.cancel()
+        XCTAssertNil(runner.state)
+        let deadline = Date().addingTimeInterval(4)
+        while !MockURLProtocol.requests.contains(where: { $0.0.url?.path == "/v1/jobs/job-late/cancel" }) && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(MockURLProtocol.requests.contains { $0.0.url?.path == "/v1/jobs/job-late/cancel" }, "cancel sent once the id arrived")
+        XCTAssertNil(runner.state, "the cancelled stream never surfaces")
+        XCTAssertTrue(store.curios.isEmpty, "nothing lands")
+    }
+
+    /// A dropped stream with a known job id is resumable, not a failure to retry.
+    @MainActor func testDroppedStreamIsResumable() async throws {
+        let (runner, _, _) = makeRunner()
+        MockURLProtocol.handler = { _, _ in
+            .init(body: Self.sse([("job", #"{"id":"job-d"}"#), ("status", #"{"phase":"writing"}"#)]))
+        }
+        runner.startMake(prompt: "x")
+        try await waitUntilTerminal(runner)
+        XCTAssertEqual(runner.state?.stage, .failed)
+        XCTAssertEqual(runner.state?.resumable, true)
+        XCTAssertEqual(runner.loadPending()?.jobID, "job-d")
+    }
+
+    /// A change records the take it started from (what Undo goes back to).
+    @MainActor func testChangeRecordsBaseTake() async throws {
+        let (runner, store, _) = makeRunner()
+        let c = try store.add(meta: CurioMeta(title: "T", tagline: "", kind: .game, cover: .placeholder),
+                              html: "<!DOCTYPE html><html><body>v1</body></html>", prompt: "p")
+        MockURLProtocol.handler = { _, _ in .init(body: Self.makeStream(jobID: "job-c", html: "<!DOCTYPE html><html><body>v2</body></html>")) }
+        XCTAssertTrue(runner.startChange(curioID: c.id, instruction: "faster"))
+        XCTAssertEqual(runner.state?.baseTake, 1)
+        XCTAssertFalse(runner.startMake(prompt: "another"), "one job at a time")
+        try await waitUntilTerminal(runner)
+        XCTAssertEqual(runner.state?.take, 2)
+        XCTAssertEqual(runner.state?.baseTake, 1)
+    }
+
     @MainActor func testAccountDecodes() async throws {
         let (_, _, api) = makeRunner()
         MockURLProtocol.handler = { _, _ in .init(body: #"{"tier":"free","makesLeft":1,"changesLeft":5}"#, contentType: "application/json") }

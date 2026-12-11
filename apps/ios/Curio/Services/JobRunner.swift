@@ -47,7 +47,13 @@ final class JobRunner {
         var summary: String?
         /// The take that was written (1 for a make).
         var take: Int?
+        /// For a change: the take that was current when it started (what "Undo" goes back to).
+        var baseTake: Int?
         var failure: JobFailure?
+        /// Failed only in the sense that the stream dropped; the job is still on the server and
+        /// `resumeIfNeeded()` (foreground) picks it back up. Never offer "Try again" for this —
+        /// that would start a second generation.
+        var resumable = false
 
         /// 0…1, eased and capped at 0.92 until done.
         var progress: Double {
@@ -66,6 +72,7 @@ final class JobRunner {
         var input: String
         var curioID: UUID?
         var startedAt: Date
+        var baseTake: Int? = nil
     }
 
     /// Expected output size (brief: 10–14k chars).
@@ -84,6 +91,8 @@ final class JobRunner {
     private var streamTask: Task<Void, Never>?
     private var token = UUID()
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    /// Streams cancelled before their `job` event: they send the server cancel when it arrives.
+    private var cancelWhenIDArrives: Set<UUID> = []
 
     private static let pendingKey = "curio.pendingJob"
     private static let completedKey = "curio.completedJobs"
@@ -96,33 +105,58 @@ final class JobRunner {
 
     // MARK: Public API
 
-    /// Starts a make. Replaces any finished/failed state; ignored while another job runs.
-    func startMake(prompt: String) {
+    /// Starts a make. Replaces any finished/failed state. Returns false (and does nothing) while
+    /// another job runs — one at a time.
+    @discardableResult
+    func startMake(prompt: String) -> Bool {
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, !isRunning else { return }
+        guard !prompt.isEmpty, !isRunning else { return false }
         let pending = Pending(jobID: nil, kind: .make, input: prompt, curioID: nil, startedAt: .now)
         begin(pending, request: api.makeRequest(prompt: prompt))
+        return true
     }
 
-    /// Starts a change on a curio's current take.
-    func startChange(curioID: UUID, instruction: String) {
+    /// Starts a change on a curio's current take. Returns false while another job runs.
+    @discardableResult
+    func startChange(curioID: UUID, instruction: String) -> Bool {
         let instruction = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !instruction.isEmpty, !isRunning, let curio = store.curio(curioID),
-              let data = try? store.currentHTML(for: curioID), let html = String(data: data, encoding: .utf8) else { return }
-        let pending = Pending(jobID: nil, kind: .change, input: instruction, curioID: curioID, startedAt: .now)
+              let data = try? store.currentHTML(for: curioID), let html = String(data: data, encoding: .utf8) else { return false }
+        let pending = Pending(jobID: nil, kind: .change, input: instruction, curioID: curioID, startedAt: .now,
+                              baseTake: curio.currentTake)
         let req = api.changeRequest(html: html, meta: curio.meta, instruction: instruction, history: store.history(for: curioID))
         begin(pending, request: req)
+        return true
     }
 
-    /// Stops following the job and forgets it. (The server may still finish it; quota is
-    /// only charged on done, and the result is simply not collected.)
+    /// Stops the job: the UI forgets it at once, and the server is told to abort it
+    /// (`POST /v1/jobs/:id/cancel`, never charged). If the server hasn't sent the job id yet,
+    /// the stream is kept open in the background just long enough to learn it.
     func cancel() {
+        let jobID = state?.jobID
+        // A resumable job (stream dropped) is still running on the server.
+        let running = state.map { !$0.isTerminal || $0.resumable } ?? false
+        if running, jobID == nil, streamTask != nil {
+            cancelWhenIDArrives.insert(token) // the old stream sends the cancel once it learns the id
+        } else {
+            streamTask?.cancel()
+        }
+        if running, let jobID { sendServerCancel(jobID) }
         token = UUID()
-        streamTask?.cancel()
         streamTask = nil
         savePending(nil)
         endBackgroundTask()
         state = nil
+    }
+
+    private func sendServerCancel(_ jobID: String) {
+        let api = api
+        let log = log
+        Task {
+            do { try await api.cancelJob(id: jobID) } catch {
+                log.notice("server cancel failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     /// Clears a finished or failed state so the UI can return to idle.
@@ -143,8 +177,13 @@ final class JobRunner {
         if let done = completed()[jobID] {
             // Already landed (e.g. done arrived just before the app was killed).
             savePending(nil)
-            state = State(kind: pending.kind, input: pending.input, curioID: done.curioID, jobID: jobID,
-                          stage: .done, startedAt: pending.startedAt, finishedAt: .now, take: done.take)
+            let curio = done.curioID.flatMap { store.curio($0) }
+            let s = State(kind: pending.kind, input: pending.input, curioID: done.curioID, jobID: jobID,
+                          stage: .done, meta: curio?.meta, startedAt: pending.startedAt, finishedAt: .now,
+                          summary: curio?.takes.first { $0.n == done.take }?.summary, take: done.take,
+                          baseTake: pending.baseTake)
+            state = s
+            onFinish?(s)
             return
         }
         log.info("resuming job \(jobID, privacy: .public)")
@@ -160,21 +199,31 @@ final class JobRunner {
         savePending(pending)
         // A resume replays from the start: reset everything derived from events.
         state = State(kind: pending.kind, input: pending.input, curioID: pending.curioID, jobID: pending.jobID,
-                      stage: .connecting, startedAt: pending.startedAt)
+                      stage: .connecting, startedAt: pending.startedAt, baseTake: pending.baseTake)
         beginBackgroundTask()
         let stream = api.stream(request)
         streamTask = Task { [weak self] in
             do {
                 for try await event in stream {
-                    guard let self, self.token == myToken else { return }
+                    guard let self else { return }
+                    guard self.token == myToken else {
+                        // Cancelled before the server said which job this is: the first event is
+                        // `job`, so cancel that on the server, then stop reading.
+                        if self.cancelWhenIDArrives.remove(myToken) != nil, case .job(let id) = event {
+                            self.sendServerCancel(id)
+                        }
+                        return
+                    }
                     self.apply(event)
                     if self.state?.isTerminal == true { break }
                 }
+                self?.cancelWhenIDArrives.remove(myToken)
                 guard let self, self.token == myToken else { return }
                 if self.state?.isTerminal != true {
                     self.fail(JobFailure(code: .upstream, message: "The connection dropped. It will pick up when you're back."), keepPending: true)
                 }
             } catch {
+                self?.cancelWhenIDArrives.remove(myToken)
                 guard let self, self.token == myToken else { return }
                 if error is CancellationError { return }
                 let apiError = error as? APIError ?? .unreachable(error.localizedDescription)
@@ -264,6 +313,7 @@ final class JobRunner {
         guard var s = state else { return }
         s.stage = .failed
         s.failure = failure
+        s.resumable = keepPending && s.jobID != nil
         s.finishedAt = .now
         state = s
         if !keepPending { savePending(nil) }
