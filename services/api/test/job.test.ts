@@ -50,7 +50,9 @@ describe("JobCore", () => {
     const done = events.at(-1)!;
     expect(done.event).toBe("done");
     expect(done.data.html).toBe(SAMPLE_DOC);
-    expect(done.data.meta).toEqual(SAMPLE_META);
+    // The server owns the cover seed (models reuse the same few), so only the seed differs.
+    expect({ ...done.data.meta, cover: { ...done.data.meta.cover, seed: 0 } }).toEqual({ ...SAMPLE_META, cover: { ...SAMPLE_META.cover, seed: 0 } });
+    expect(Number.isInteger(done.data.meta.cover.seed)).toBe(true);
     expect(done.data.usage).toMatchObject({ inputTokens: 1000 });
     await core.running;
     expect(charges).toEqual([REC.deviceId]);

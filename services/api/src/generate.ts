@@ -43,7 +43,7 @@ async function streamTurn(
   client: ModelClient,
   req: Parameters<ModelClient["run"]>[0],
   emit: Emit,
-  state: { chars: number; lastProgress: number; writing: boolean; lastMetaJson: string | null; skipSteps: Set<string> },
+  state: { chars: number; lastProgress: number; writing: boolean; lastMetaJson: string | null; skipSteps: Set<string>; seed: number },
   now: () => number,
   signal?: AbortSignal,
 ): Promise<{ text: string; result: ModelResult; refusal: string | null }> {
@@ -59,7 +59,7 @@ async function streamTurn(
       state.chars += chunk.length;
       for (const ev of parser.push(chunk)) {
         if (ev.type === "meta") {
-          const meta = sanitizeMeta(ev.raw);
+          const meta = withSeed(sanitizeMeta(ev.raw), state.seed);
           const j = JSON.stringify(meta);
           if (j !== state.lastMetaJson) {
             state.lastMetaJson = j;
@@ -81,6 +81,18 @@ async function streamTurn(
   );
   emit("progress", { chars: state.chars });
   return { text: parser.text, result, refusal: refusal ?? extractRefusal(parser.text) };
+}
+
+/** Models reuse the same few "random" seeds (42, 4127…), so the server owns the seed:
+ *  a fresh one per make, the existing one kept across changes. */
+function withSeed(meta: Meta, seed: number): Meta {
+  return { ...meta, cover: { ...meta.cover, seed } };
+}
+
+function freshSeed(): number {
+  const a = new Uint32Array(1);
+  crypto.getRandomValues(a);
+  return a[0]! % 2147483647;
 }
 
 function checkStop(result: ModelResult, refusal: string | null): void {
@@ -123,7 +135,7 @@ export interface GenDeps {
 
 export async function runMake(prompt: string, emit: Emit, deps: GenDeps): Promise<Outcome> {
   const now = deps.now ?? Date.now;
-  const state = { chars: 0, lastProgress: 0, writing: false, lastMetaJson: null as string | null, skipSteps: new Set<string>() };
+  const state = { chars: 0, lastProgress: 0, writing: false, lastMetaJson: null as string | null, skipSteps: new Set<string>(), seed: freshSeed() };
   let usage = { ...ZERO_USAGE };
   try {
     emit("status", { phase: "thinking" });
@@ -145,7 +157,7 @@ export async function runMake(prompt: string, emit: Emit, deps: GenDeps): Promis
     checkStop(turn.result, turn.refusal);
     emit("status", { phase: "finishing" });
     const html = validateHtml(extractHtml(turn.text));
-    const meta = sanitizeMeta(extractMeta(turn.text), titleFromPrompt(prompt));
+    const meta = withSeed(sanitizeMeta(extractMeta(turn.text), titleFromPrompt(prompt)), state.seed);
     if (JSON.stringify(meta) !== state.lastMetaJson) emit("meta", meta);
     return { ok: true, done: { html, meta, mode: "full", usage } };
   } catch (e) {
@@ -169,6 +181,7 @@ export async function runChange(input: ChangeInput, emit: Emit, deps: GenDeps): 
     lastMetaJson: JSON.stringify(currentMeta) as string | null,
     // Step markers already in the document show up inside <find> text; don't echo them.
     skipSteps: stepsIn(input.html),
+    seed: currentMeta.cover.seed,
   };
   let usage = { ...ZERO_USAGE };
   const userTurn: ModelTurn = { role: "user", content: changeUserMessage({ ...input, meta: currentMeta }) };
@@ -184,7 +197,7 @@ export async function runChange(input: ChangeInput, emit: Emit, deps: GenDeps): 
     checkStop(first.result, first.refusal);
     emit("status", { phase: "finishing" });
 
-    const meta = sanitizeMeta(extractMeta(first.text) ?? currentMeta, currentMeta.title);
+    const meta = withSeed(sanitizeMeta(extractMeta(first.text) ?? currentMeta, currentMeta.title), state.seed);
     let summary = extractSummary(first.text) ?? undefined;
     const patchBody = extractPatchBody(first.text);
 
@@ -224,7 +237,7 @@ export async function runChange(input: ChangeInput, emit: Emit, deps: GenDeps): 
     checkStop(second.result, second.refusal);
     emit("status", { phase: "finishing" });
     const html = validateHtml(extractHtml(second.text));
-    const meta2 = sanitizeMeta(extractMeta(second.text) ?? meta, currentMeta.title);
+    const meta2 = withSeed(sanitizeMeta(extractMeta(second.text) ?? meta, currentMeta.title), state.seed);
     summary = extractSummary(second.text) ?? summary;
     return { ok: true, done: { html, meta: meta2, summary, mode: "patch-then-full", usage } };
   } catch (e) {

@@ -10,7 +10,7 @@
         "#5FD3C4"
       ],
       "pattern": "blocks",
-      "seed": 4127
+      "seed": 778201
     }
   },
   "prompt": "A pocket drum machine: a 16-step sequencer with kick, snare, closed hat, clap and a bass note, all synthesized. Tap cells to toggle them, a play/stop button, tempo and swing controls, and a few preset patterns. The pattern is saved.",

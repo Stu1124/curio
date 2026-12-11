@@ -10,7 +10,7 @@
         "#E8604C"
       ],
       "pattern": "stripes",
-      "seed": 4127
+      "seed": 618033
     }
   },
   "prompt": "Stack the swinging blocks: a block swings from a rope at the top, tap to drop it onto the tower. Any overhang gets sliced off and falls away, perfect drops grow a combo and widen the block slightly. See how tall you can build.",

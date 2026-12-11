@@ -10,7 +10,7 @@
         "#D9623B"
       ],
       "pattern": "dots",
-      "seed": 4127
+      "seed": 193847
     }
   },
   "prompt": "A board-game-night helper: roll any mix of dice from d4 to d20 with a satisfying tumble, and keep score for up to 6 players with big plus and minus buttons, a round history, and undo. Everything is saved between sessions.",
