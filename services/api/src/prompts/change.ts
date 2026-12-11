@@ -51,7 +51,9 @@ Patch rules — the server applies them mechanically, so precision matters:
 - A single line break right after \`<find>\`/\`<replace>\` and right before
   \`</find>\`/\`</replace>\` is ignored, so you may put the text on its own lines.
 - Before each edit, add a \`<!-- step: … -->\` line with a short plain-language
-  phrase the person will see as live progress (2–5 of them in total).
+  phrase the person will see as live progress (2–5 of them in total). Describe
+  what changes for the player ("Fixing the start button", "Making the notes
+  glow"), never code terms like script, block, function, or variable.
 
 **Full document (only when the change touches most of the file):** write the
 complete updated document starting with \`<!DOCTYPE html>\`, with \`<!-- step: … -->\`
