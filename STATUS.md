@@ -12,6 +12,13 @@ then builds, installs and launches Curio on the iPhone 18 Pro simulator.
 `scripts/dev.sh --api-only` starts just the API. If the app says it can't reach Curio,
 the API isn't running.
 
+Note: this Mac's Xcode 27 has no Simulator.app, so the simulator runs headless. It is
+installed and launched there; screenshots via `xcrun simctl io booted screenshot x.png`.
+**To use it on your iPhone:** open `apps/ios/Curio.xcodeproj` in Xcode, pick your
+iPhone, Run (team PFKFL7U549, no special entitlements). Keep `scripts/dev.sh --api-only`
+running on the Mac, then in the app: Settings → Debug → API base →
+`http://Aristus-MacBook-Air.local:8787` (same Wi-Fi; allow Local Network if asked).
+
 Simulator tips: free tier gets 1 make. Settings → Debug → tier override "Pro" skips the
 paywall; or buy in the paywall (local StoreKit config, no real money).
 
