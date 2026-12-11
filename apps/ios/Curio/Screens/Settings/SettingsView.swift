@@ -150,13 +150,13 @@ struct SettingsView: View {
             if let exp = app.purchases.expiresAt {
                 return "\(plan) plan. Renews \(exp.formatted(date: .abbreviated, time: .omitted))."
             }
-            return "Unlimited makes and changes, share links, priority builds."
+            return "Up to 40 makes and changes a day, and share links."
         }
         if let yearly = app.purchases.yearly {
             let monthly = app.purchases.monthly.map { " or \($0.displayPrice)/month" } ?? ""
-            return "Pro is \(yearly.displayPrice)/year\(monthly). Unlimited makes and changes."
+            return "Pro is \(yearly.displayPrice)/year\(monthly). Up to 40 makes and changes a day."
         }
-        return "Pro gives you unlimited makes and changes."
+        return "Pro gives you up to 40 makes and changes a day."
     }
 
     // MARK: Usage

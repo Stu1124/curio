@@ -98,7 +98,7 @@ ported to JS for the web share page (`services/api/src/web/cover.js`), so covers
    Below: **Takes** list (v1…vN, each with summary + time + thumbnail); tap to
    restore (creates no new version, just switches current). Undo = restore previous.
 7. **Paywall:** a single poster, not a comparison table. A slowly cycling stack of
-   real covers at top. Headline "Make as many as you want." 3 short lines of what
+   real covers at top. Headline "Make whatever you want." 3 short lines of what
    Pro includes (unlimited makes & changes, share links, priority builds). Plan
    picker: Yearly (default, shows weekly-equivalent price + "7 days free") and
    Monthly. Vermilion "Start free week" / "Subscribe". Restore, Terms, Privacy links.

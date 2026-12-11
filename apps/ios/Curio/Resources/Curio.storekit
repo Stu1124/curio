@@ -37,7 +37,7 @@
           },
           "localizations" : [
             {
-              "description" : "Unlimited makes and changes, share links, priority builds.",
+              "description" : "Up to 40 makes and changes a day, and share links.",
               "displayName" : "Curio Pro (Yearly)",
               "locale" : "en_US"
             }
@@ -61,7 +61,7 @@
           "internalID" : "curio_pro_monthly",
           "localizations" : [
             {
-              "description" : "Unlimited makes and changes, share links, priority builds.",
+              "description" : "Up to 40 makes and changes a day, and share links.",
               "displayName" : "Curio Pro (Monthly)",
               "locale" : "en_US"
             }

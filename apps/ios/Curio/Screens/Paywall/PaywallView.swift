@@ -32,7 +32,7 @@ struct PaywallView: View {
                         .padding(.top, Space.l)
                         .accessibilityIdentifier("paywall.reason")
                 }
-                Text("Make as many as you want.")
+                Text("Make whatever you want.")
                     .display(36, weight: 800, width: 78, relativeTo: .largeTitle)
                     .foregroundStyle(Theme.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -41,9 +41,10 @@ struct PaywallView: View {
                     .accessibilityIdentifier("paywall.headline")
 
                 VStack(alignment: .leading, spacing: Space.s) {
-                    PerkLine(text: "Unlimited makes and changes")
+                    // Keep the number in sync with PRO_DAILY_ACTIONS in services/api/wrangler.toml.
+                    PerkLine(text: "Up to 40 makes and changes a day")
                     PerkLine(text: "Share links anyone can open")
-                    PerkLine(text: "Your builds go first")
+                    PerkLine(text: "Fix anything that breaks, any time")
                 }
                 .padding(.top, Space.m)
 

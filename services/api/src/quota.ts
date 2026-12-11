@@ -89,7 +89,7 @@ export async function checkQuota(kv: QuotaKV, cfg: Config, device: string, tier:
   }
   const l = await readLife(kv, device);
   if (action === "make" && l.makes >= cfg.freeMakes) {
-    return { ok: false, code: "paywall", message: "You've used your free make. Go Pro to make as many as you want." };
+    return { ok: false, code: "paywall", message: "You've used your free make. Go Pro to keep making." };
   }
   if (action === "change" && l.changes >= cfg.freeChanges) {
     return { ok: false, code: "paywall", message: "You've used your free changes. Go Pro to keep changing things." };
