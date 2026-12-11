@@ -34,6 +34,41 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(RuntimeError(message: "boom", line: 0, col: 0).fixInstruction, "Fix this error: boom")
     }
 
+    /// A curio can't navigate away (https or another curio's origin) or open windows.
+    @MainActor func testNavigationLockdown() async throws {
+        let id = UUID()
+        let html = """
+        <!DOCTYPE html><html><head></head><body><script>
+        function post(m){ webkit.messageHandlers.hostkit.postMessage(m); }
+        post({type:'probe', step:'start', origin: location.origin});
+        setTimeout(function(){ location.href = 'https://example.com/'; }, 50);
+        setTimeout(function(){ location.href = 'curio-app://other-curio/index.html'; }, 300);
+        setTimeout(function(){ var w = window.open('https://example.com/'); post({type:'probe', step:'open', opened: !!w}); }, 600);
+        setTimeout(function(){ post({type:'probe', step:'alive', origin: location.origin}); }, 1200);
+        </script></body></html>
+        """
+        let runtime = CurioRuntime(resolve: { _, _ in CurioSchemeHandler.Resource(data: Data(html.utf8)) })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.addSubview(runtime.webView)
+        runtime.webView.frame = window.bounds
+        window.isHidden = false
+
+        var messages: [[String: Any]] = []
+        let alive = expectation(description: "alive")
+        runtime.onMessage = { msg in
+            guard msg["type"] as? String == "probe" else { return }
+            messages.append(msg)
+            if msg["step"] as? String == "alive" { alive.fulfill() }
+        }
+        runtime.load(id, take: 1)
+        await fulfillment(of: [alive], timeout: 10)
+        let host = "curio-app://\(id.uuidString.lowercased())"
+        XCTAssertEqual(messages.filter { $0["step"] as? String == "start" }.count, 1, "page never reloaded elsewhere")
+        XCTAssertEqual(messages.first { $0["step"] as? String == "open" }?["opened"] as? Bool, false, "window.open blocked")
+        XCTAssertEqual(messages.last?["origin"] as? String, host, "still on its own origin")
+        XCTAssertEqual(runtime.webView.url?.host(), id.uuidString.lowercased())
+    }
+
     /// Loads a page that throws and checks the shim reports it, and that hostkit exists.
     @MainActor func testShimReportsErrorsAndExposesHostkit() async throws {
         let html = """

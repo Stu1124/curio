@@ -80,5 +80,15 @@ final class PlayerTests: XCTestCase {
         let field = app.textFields["change.field"].exists ? app.textFields["change.field"] : app.textViews["change.field"]
         XCTAssertTrue(field.waitForExistence(timeout: 5), "Fix it opens the Change sheet")
         XCTAssertTrue((field.value as? String ?? "").contains("missingScoreBoard"), "prefilled with the error: \(String(describing: field.value))")
+
+        // Restore take 1 from the sheet: the player reloads under it, the chip clears.
+        let take1 = app.descendants(matching: .any)["take.1"].firstMatch
+        XCTAssertTrue(take1.waitForExistence(timeout: 5))
+        take1.tap()
+        sleep(1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap() // tap above the sheet to dismiss
+        XCTAssertTrue(app.staticTexts["Take one works"].waitForExistence(timeout: 8), "player reloaded with the restored take")
+        XCTAssertFalse(app.buttons["player.fixIt"].exists, "error chip cleared")
+        sleep(4) // thumbnail capture for take 1 (checked from the host in NOTES)
     }
 }

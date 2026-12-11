@@ -44,6 +44,31 @@ automated in `CurioUITests/RuntimeProbeUITests` (passes).
 - The response must be an `HTTPURLResponse`; a plain `URLResponse` carries no headers.
 - No `<meta http-equiv>` CSP and no `WKContentRuleList` are installed.
 
+## Also verified (2026-12-11)
+
+- Player: ✕, ✎, top-edge close and "mid-screen swipe stays in the game" all checked *after*
+  the game starts (`PlayerTests`). "Fix it" opens the Change sheet prefilled with the error;
+  restoring take 1 from the sheet reloads the web view and clears the chip; thumbnails were
+  written for both takes (`take-1.png`, `take-2.png`, 720×1566).
+- Navigation lockdown: https and another curio's origin are cancelled, `window.open` returns null
+  (`RuntimeTests.testNavigationLockdown`).
+- Shelf menu: Duplicate (toast), Rename (alert), Export HTML (share sheet), Delete (confirm)
+  (`ShelfActionsTests`).
+- StoreKit: products, free-week intro and a purchase → Pro with a 3-part JWS (`PurchaseTests`);
+  the local Worker accepted that JWS and `/v1/account` returned Pro.
+- Bricolage loads as `BricolageGrotesque-96ptExtraBold_Regular`; the wght/wdth axes respond
+  (`TypographyTests`).
+- Release sim build: no warnings, `CurioAPIBase = https://api.curio.invalid`, no `DevFixtures`.
+- Live API shapes: empty-prompt make → 400 SSE `error`; unknown job → 404 SSE `error`.
+
+## Not verified / known gaps
+
+- `JobRunner` has only run against mocked streams, not a real make (avoided spending on one).
+- Only the iOS 27 simulator; nothing ran on iOS 18 or a device.
+- The zoom transition was not observed frame by frame (screenshots are taken after it settles).
+- `JobRunner.cancel()` only stops listening; there is no server cancel endpoint, so a
+  cancelled make can still complete server-side (quota is charged on done).
+
 ## Things learned the hard way
 
 - **SwiftUI views layered over a WKWebView in a ZStack don't get taps.** WebKit took them.

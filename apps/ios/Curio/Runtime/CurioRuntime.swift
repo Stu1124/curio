@@ -91,7 +91,7 @@ final class CurioRuntime: NSObject {
         loadedKey = key
         isLoaded = false
         lastError = nil
-        isPaused = false
+        // isPaused is kept: a take that lands under a sheet starts paused (re-applied on "ready").
         let request = URLRequest(url: CurioSchemeHandler.url(for: id, take: take), cachePolicy: .reloadIgnoringLocalCacheData)
         webView.load(request)
     }
@@ -161,6 +161,7 @@ final class CurioRuntime: NSObject {
             onError?(err)
         case "ready":
             isLoaded = true
+            if isPaused { webView.evaluateJavaScript("window.__hostkit_pause && window.__hostkit_pause()") }
         default:
             break
         }

@@ -227,6 +227,7 @@ struct TakeRow: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("take.\(take.n)")
     }
 }
 

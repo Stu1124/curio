@@ -33,6 +33,7 @@ struct PlayerView: View {
         let background = curio.flatMap { $0.cover.palette.first }.flatMap { UIColor.parseHex($0) }.map { UIColor(hex: $0) } ?? .black
         PlayerSurface(
             runtime: runtime,
+            isLoaded: runtime.isLoaded, // read here so body observes it
             background: background,
             capsuleTop: capsuleTop,
             capsule: AnyView(capsule),
@@ -61,11 +62,20 @@ struct PlayerView: View {
             edgePan.uninstall()
         }
         .onChange(of: curio?.currentTake) { _, take in
-            if let take { runtime.load(curioID, take: take) }
+            // A new or restored take: reload (the runtime keeps the paused state if a sheet is up).
             errorChip = nil
+            if let take {
+                runtime.load(curioID, take: take)
+                scheduleThumbnail(for: take)
+            }
         }
         .onChange(of: app.router.sheet) { _, sheet in
-            sheet == nil && scenePhase == .active ? runtime.resume() : runtime.pause()
+            if sheet == nil && scenePhase == .active {
+                runtime.resume()
+                if let take = curio?.currentTake { scheduleThumbnail(for: take) }
+            } else {
+                runtime.pause()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             phase == .active && app.router.sheet == nil ? runtime.resume() : runtime.pause()
@@ -190,6 +200,7 @@ final class RuntimeBox {
 /// accidentally swallow game touches.)
 struct PlayerSurface: UIViewRepresentable {
     let runtime: CurioRuntime
+    let isLoaded: Bool
     let background: UIColor
     let capsuleTop: CGFloat
     let capsule: AnyView
@@ -219,7 +230,7 @@ struct PlayerSurface: UIViewRepresentable {
         view.backgroundColor = background
         view.capsuleTop = capsuleTop
         view.showsChip = chip != nil
-        view.webLoaded = runtime.isLoaded
+        view.webLoaded = isLoaded
         view.setNeedsLayout()
     }
 }

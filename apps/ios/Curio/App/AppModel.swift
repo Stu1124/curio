@@ -165,20 +165,24 @@ final class AppModel {
     }
 
     #if DEBUG
-    /// `-seedBroken`: a curio that throws shortly after loading (exercises "Something broke · Fix it").
+    /// `-seedBroken`: take 1 works, take 2 (current) throws shortly after loading.
+    /// Exercises "Something broke · Fix it", take restore, reload and thumbnails.
     private func seedBrokenCurio() {
         let id = CurioStore.starterID("fixture:broken")
         guard store.curio(id) == nil else { return }
-        let html = """
-        <!DOCTYPE html><html><head><meta charset="utf-8"></head>
-        <body style="margin:0;height:100vh;background:#1d3557;color:#f1e6d0;font:600 22px -apple-system;display:grid;place-items:center">
-        <div>Broken on purpose</div>
-        <script>setTimeout(function () { missingScoreBoard.update(1); }, 300);</script>
-        </body></html>
-        """
+        func page(_ text: String, script: String = "") -> String {
+            """
+            <!DOCTYPE html><html><head><meta charset="utf-8"></head>
+            <body style="margin:0;height:100vh;background:#1d3557;color:#f1e6d0;font:600 22px -apple-system;display:grid;place-items:center">
+            <div>\(text)</div><script>\(script)</script></body></html>
+            """
+        }
         let meta = CurioMeta(title: "Broken Lamp", tagline: "Throws on purpose", kind: .toy,
                              cover: CoverSpec(palette: ["#1d3557", "#f1e6d0", "#ff4d1c"], pattern: "rings", seed: 9))
-        _ = try? store.add(meta: meta, html: html, prompt: "test", id: id, createdAt: .now.addingTimeInterval(60))
+        _ = try? store.add(meta: meta, html: page("Take one works"), prompt: "test", summary: "Works",
+                           id: id, createdAt: .now.addingTimeInterval(60))
+        _ = try? store.addTake(to: id, html: page("Broken on purpose", script: "setTimeout(function () { missingScoreBoard.update(1); }, 300);"),
+                               meta: nil, summary: "Broke the lamp", instruction: "Break it")
     }
 
     /// `-seedFixtures`: the dev fixtures as user-made curios, one with a few takes.
