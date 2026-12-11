@@ -240,7 +240,9 @@ final class CurioStore {
         var seeded = Set(defaults.stringArray(forKey: Self.seededKey) ?? [])
         var added = 0
         for (slug, dir) in Self.starterFolders(in: folder) where !seeded.contains(slug) {
-            if (try? addStarter(slug: slug, dir: dir)) != nil { added += 1 }
+            // Already on disk (the seeded list was lost, e.g. defaults reset): never overwrite it —
+            // that would drop the person's takes and saved progress on that starter.
+            if curio(Self.starterID(slug)) == nil, (try? addStarter(slug: slug, dir: dir)) != nil { added += 1 }
             seeded.insert(slug)
         }
         defaults.set(Array(seeded).sorted(), forKey: Self.seededKey)

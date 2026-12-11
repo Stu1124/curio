@@ -167,10 +167,13 @@ final class APIClient {
         try await json(request("v1/account"), as: Account.self)
     }
 
-    /// Asks the server to stop a running job (aborted, never charged).
-    func cancelJob(id: String) async throws {
-        nonisolated struct Reply: Decodable, Sendable { var ok: Bool? }
-        _ = try await json(request("v1/jobs/\(id)/cancel", method: "POST"), as: Reply.self)
+    /// Asks the server to stop a running job (aborted, never charged). Returns the job's status
+    /// afterwards: "error" = stopped; "done" (or "running" while it lands) = it finished first and
+    /// was charged, so the result should be kept.
+    @discardableResult
+    func cancelJob(id: String) async throws -> String? {
+        nonisolated struct Reply: Decodable, Sendable { var ok: Bool?; var status: String? }
+        return try await json(request("v1/jobs/\(id)/cancel", method: "POST"), as: Reply.self).status
     }
 
     /// Share link for the current take (Pro). A free account gets `.http(402, paywall)`.

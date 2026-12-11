@@ -138,6 +138,29 @@ final class CurioStoreTests: XCTestCase {
         XCTAssertEqual(store.starters.count, 2)
     }
 
+    /// If the seeded-slugs list is lost while a starter is still on disk, re-seeding must not
+    /// overwrite it (that would drop the person's takes on it).
+    @MainActor func testReseedNeverClobbersAStarterOnDisk() throws {
+        let starters = root.appending(path: "bundle-starters")
+        let dir = starters.appending(path: "alpha")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "<html><body>bundled</body></html>".write(to: dir.appending(path: "index.html"), atomically: true, encoding: .utf8)
+        try ##"{"meta":{"title":"Alpha","tagline":"t","kind":"toy","cover":{"palette":["#fff","#000","#f00"],"pattern":"dots","seed":3}},"prompt":"p"}"##
+            .write(to: dir.appending(path: "curio.json"), atomically: true, encoding: .utf8)
+        let store = makeStore()
+        XCTAssertEqual(store.seedStarters(from: starters), 1)
+        let id = CurioStore.starterID("alpha")
+        try store.addTake(to: id, html: "<html><body>mine</body></html>", meta: nil, summary: "Mine", instruction: "make it mine")
+
+        defaults.removeObject(forKey: "curio.seededStarterSlugs")
+        let reopened = makeStore()
+        XCTAssertEqual(reopened.seedStarters(from: starters), 0)
+        XCTAssertEqual(reopened.curio(id)?.takes.count, 2)
+        XCTAssertEqual(reopened.curio(id)?.currentTake, 2)
+        XCTAssertEqual(String(data: try reopened.currentHTML(for: id), encoding: .utf8), "<html><body>mine</body></html>")
+        XCTAssertEqual(defaults.stringArray(forKey: "curio.seededStarterSlugs"), ["alpha"])
+    }
+
     @MainActor func testMigrationSafeDecoding() throws {
         // An older/minimal curio.json: only id and title.
         let id = UUID()

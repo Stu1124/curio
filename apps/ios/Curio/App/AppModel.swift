@@ -51,9 +51,12 @@ final class AppModel {
     private let log = Logger(subsystem: "com.aristu.curio", category: "app")
 
     init(launch: LaunchOptions = .current, defaults: UserDefaults = .standard) {
+        #if DEBUG
+        // Test tooling only: a Release build never wipes the collection because of a launch argument.
         if launch.resetState {
             Self.resetPersistentState(defaults: defaults)
         }
+        #endif
         settings = AppSettings(defaults: defaults)
         if launch.skipOnboarding { settings.hasOnboarded = true }
         if let a = launch.appearance { settings.appearance = a }
@@ -80,6 +83,15 @@ final class AppModel {
         api.debugTier = Self.effectiveDebugTier(launch: launch, settings: settings)
         #endif
         jobs.onFinish = { [weak self] state in self?.jobFinished(state) }
+        // Cancelled too late: the server finished (and charged) it, so it was kept. Say so.
+        jobs.onRecovered = { [weak self] state in
+            guard let self else { return }
+            Task { await self.refreshAccount() }
+            switch state.kind {
+            case .make: self.toasts.show(state.meta?.title ?? "It's ready", label: "NEW")
+            case .change: self.toasts.show(state.summary ?? state.input, label: state.take.map { "TAKE \($0)" })
+            }
+        }
 
         store.seedStarters(from: Self.startersFolder)
         #if DEBUG

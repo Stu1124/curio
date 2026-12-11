@@ -46,6 +46,20 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(RuntimeError(message: "boom", line: 0, col: 0).fixInstruction, "Fix this error: boom")
     }
 
+    /// Error messages posted straight to the handler (bypassing the shim) are capped natively, so
+    /// "Fix it" never sends an instruction the API rejects (> 1000 chars).
+    func testNativeErrorMessageValidation() {
+        let long = CurioRuntime.runtimeError(from: ["type": "error", "message": String(repeating: "x", count: 50_000),
+                                                    "line": NSNumber(value: 1e300), "col": NSNumber(value: Double.nan)])
+        XCTAssertEqual(long.message.count, 500)
+        XCTAssertEqual(long.line, 10_000_000)
+        XCTAssertEqual(long.col, 0)
+        XCTAssertLessThanOrEqual(long.fixInstruction.count, 1000)
+
+        let junk = CurioRuntime.runtimeError(from: ["type": "error", "message": 42, "line": "7", "col": NSNumber(value: -3)])
+        XCTAssertEqual(junk, RuntimeError(message: "Unknown error", line: 0, col: 0))
+    }
+
     /// A curio can't navigate away (https or another curio's origin) or open windows.
     @MainActor func testNavigationLockdown() async throws {
         let id = UUID()

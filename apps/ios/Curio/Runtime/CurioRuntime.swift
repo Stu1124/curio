@@ -177,9 +177,7 @@ final class CurioRuntime: NSObject {
             lastHaptic = now
             Haptics.play(kind)
         case "error":
-            let err = RuntimeError(message: msg["message"] as? String ?? "Unknown error",
-                                   line: (msg["line"] as? NSNumber)?.intValue ?? 0,
-                                   col: (msg["col"] as? NSNumber)?.intValue ?? 0)
+            let err = Self.runtimeError(from: msg)
             log.error("curio error: \(err.message, privacy: .public) line \(err.line)")
             if lastError == nil { lastError = err }
             onError?(err)
@@ -189,6 +187,19 @@ final class CurioRuntime: NSObject {
         default:
             break
         }
+    }
+
+    /// Page code can call `webkit.messageHandlers.hostkit.postMessage` directly, skipping the shim's
+    /// limits, so native re-applies them: the message is capped like the shim does (500 chars, so a
+    /// "Fix it" instruction stays under the API's 1000-char limit) and line/col are sane integers.
+    nonisolated static func runtimeError(from msg: [String: Any]) -> RuntimeError {
+        func int(_ v: Any?) -> Int {
+            guard let d = (v as? NSNumber)?.doubleValue, d.isFinite else { return 0 }
+            return Int(min(max(d, 0), 10_000_000))
+        }
+        let raw = (msg["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return RuntimeError(message: raw.isEmpty ? "Unknown error" : String(raw.prefix(500)),
+                            line: int(msg["line"]), col: int(msg["col"]))
     }
 
     // MARK: Website data
@@ -294,6 +305,8 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
     init(_ runtime: CurioRuntime) { self.runtime = runtime }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        // The shim (and hostkit) live in the main frame only; a subframe has no business here.
+        guard message.frameInfo.isMainFrame else { return }
         runtime?.receive(message.body)
     }
 }

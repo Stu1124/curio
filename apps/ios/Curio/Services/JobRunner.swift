@@ -94,7 +94,10 @@ final class JobRunner {
     private var token = UUID()
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     /// Streams cancelled before their `job` event: they send the server cancel when it arrives.
-    private var cancelWhenIDArrives: Set<UUID> = []
+    private var cancelWhenIDArrives: [UUID: Pending] = [:]
+
+    /// A cancelled job that the server finished (and charged) anyway landed quietly in the store.
+    var onRecovered: ((State) -> Void)?
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempt = 0
 
@@ -138,14 +141,17 @@ final class JobRunner {
     /// the stream is kept open in the background just long enough to learn it.
     func cancel() {
         let jobID = state?.jobID
+        let pending = loadPending() ?? state.map {
+            Pending(jobID: $0.jobID, kind: $0.kind, input: $0.input, curioID: $0.curioID, startedAt: $0.startedAt, baseTake: $0.baseTake)
+        }
         // A resumable job (stream dropped) is still running on the server.
         let running = state.map { !$0.isTerminal || $0.resumable } ?? false
-        if running, jobID == nil, streamTask != nil {
-            cancelWhenIDArrives.insert(token) // the old stream sends the cancel once it learns the id
+        if running, jobID == nil, streamTask != nil, let pending {
+            cancelWhenIDArrives[token] = pending // the old stream sends the cancel once it learns the id
         } else {
             streamTask?.cancel()
         }
-        if running, let jobID { sendServerCancel(jobID) }
+        if running, let jobID { sendServerCancel(jobID, pending: pending) }
         reconnectTask?.cancel()
         reconnectTask = nil
         token = UUID()
@@ -155,12 +161,53 @@ final class JobRunner {
         state = nil
     }
 
-    private func sendServerCancel(_ jobID: String) {
+    private func sendServerCancel(_ jobID: String, pending: Pending?) {
         let api = api
         let log = log
-        Task {
-            do { try await api.cancelJob(id: jobID) } catch {
+        Task { [weak self] in
+            do {
+                let status = try await api.cancelJob(id: jobID)
+                // The job finished before the cancel reached it (or is landing): it was charged, so
+                // keep the result instead of throwing away something that was paid for.
+                if let status, status != "error", var pending {
+                    pending.jobID = jobID
+                    self?.recover(pending)
+                }
+            } catch {
                 log.notice("server cancel failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Fetches a finished job that lost the race with cancel() and lands it without touching
+    /// `state` (another job may be on screen by now).
+    private func recover(_ pending: Pending) {
+        guard let jobID = pending.jobID, completed()[jobID] == nil else { return }
+        let stream = api.stream(api.jobRequest(id: jobID))
+        Task { [weak self] in
+            do {
+                for try await event in stream {
+                    guard let self else { return }
+                    if case .error = event { return }
+                    guard case .done(let done) = event else { continue }
+                    guard self.completed()[jobID] == nil else { return }
+                    var s = State(kind: pending.kind, input: pending.input, curioID: pending.curioID, jobID: jobID,
+                                  stage: .done, startedAt: pending.startedAt, baseTake: pending.baseTake)
+                    do {
+                        (s.curioID, s.take) = try self.write(done, kind: pending.kind, input: pending.input, curioID: pending.curioID)
+                    } catch {
+                        self.log.error("recovering \(jobID, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                        return
+                    }
+                    self.recordCompleted(jobID: jobID, curioID: s.curioID, take: s.take)
+                    s.meta = done.meta
+                    s.summary = done.summary
+                    s.finishedAt = .now
+                    self.onRecovered?(s)
+                    return
+                }
+            } catch {
+                self?.log.notice("recovering \(jobID, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -217,21 +264,21 @@ final class JobRunner {
                     guard self.token == myToken else {
                         // Cancelled before the server said which job this is: the first event is
                         // `job`, so cancel that on the server, then stop reading.
-                        if self.cancelWhenIDArrives.remove(myToken) != nil, case .job(let id) = event {
-                            self.sendServerCancel(id)
+                        if let cancelled = self.cancelWhenIDArrives.removeValue(forKey: myToken), case .job(let id) = event {
+                            self.sendServerCancel(id, pending: cancelled)
                         }
                         return
                     }
                     self.apply(event)
                     if self.state?.isTerminal == true { break }
                 }
-                self?.cancelWhenIDArrives.remove(myToken)
+                self?.cancelWhenIDArrives[myToken] = nil
                 guard let self, self.token == myToken else { return }
                 if self.state?.isTerminal != true {
                     self.fail(JobFailure(code: .upstream, message: "The connection dropped. It will pick up when you're back."), keepPending: true)
                 }
             } catch {
-                self?.cancelWhenIDArrives.remove(myToken)
+                self?.cancelWhenIDArrives[myToken] = nil
                 guard let self, self.token == myToken else { return }
                 if error is CancellationError { return }
                 let apiError = error as? APIError ?? .unreachable(error.localizedDescription)
@@ -289,17 +336,7 @@ final class JobRunner {
             s.take = prior.take
         } else {
             do {
-                switch s.kind {
-                case .make:
-                    let curio = try store.add(meta: done.meta, html: done.html, prompt: s.input, summary: done.summary ?? "First take")
-                    s.curioID = curio.id
-                    s.take = 1
-                case .change:
-                    guard let id = s.curioID else { throw CurioStore.StoreError.notFound }
-                    let take = try store.addTake(to: id, html: done.html, meta: done.meta,
-                                                 summary: done.summary ?? s.input, instruction: s.input)
-                    s.take = take.n
-                }
+                (s.curioID, s.take) = try write(done, kind: s.kind, input: s.input, curioID: s.curioID)
                 recordCompleted(jobID: jobID, curioID: s.curioID, take: s.take)
             } catch {
                 state = s
@@ -315,6 +352,20 @@ final class JobRunner {
         savePending(nil)
         endBackgroundTask()
         onFinish?(s)
+    }
+
+    /// Stores a result: a new curio for a make, a new take for a change. Returns where it went.
+    private func write(_ done: JobDone, kind: Kind, input: String, curioID: UUID?) throws -> (UUID?, Int?) {
+        switch kind {
+        case .make:
+            let curio = try store.add(meta: done.meta, html: done.html, prompt: input, summary: done.summary ?? "First take")
+            return (curio.id, 1)
+        case .change:
+            guard let id = curioID else { throw CurioStore.StoreError.notFound }
+            let take = try store.addTake(to: id, html: done.html, meta: done.meta,
+                                         summary: done.summary ?? input, instruction: input)
+            return (id, take.n)
+        }
     }
 
     private func fail(_ failure: JobFailure, keepPending: Bool) {
