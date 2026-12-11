@@ -1,0 +1,16 @@
+{
+  "title": "Paper Drift",
+  "tagline": "Steer your boat past rocks, catch lanterns",
+  "kind": "game",
+  "cover": {
+    "palette": [
+      "#f4efe3",
+      "#2f7f8f",
+      "#f2a541"
+    ],
+    "pattern": "waves",
+    "seed": 42
+  },
+  "prompt": "A one-thumb game where you guide a paper boat down a winding river, dodging rocks and collecting floating lanterns",
+  "createdAt": "2026-12-11T08:30:33.943Z"
+}

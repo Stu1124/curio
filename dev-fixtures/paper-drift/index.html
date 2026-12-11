@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Paper Drift</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#f4efe3;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;font-family:ui-rounded,-apple-system,system-ui,sans-serif;color:#1b4a55}
+canvas{position:fixed;left:0;top:0;display:block}
+#hud{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 14px) 0 calc(env(safe-area-inset-left) + 16px);display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none}
+#score{font:800 36px ui-rounded,-apple-system,system-ui,sans-serif;line-height:1}
+#best{font:600 13px ui-monospace,Menlo,monospace;opacity:.65;margin-top:6px}
+#lives{display:flex;gap:6px;margin-top:10px}
+.dot{width:12px;height:12px;border-radius:50%;background:#f2a541;box-shadow:0 0 0 2px rgba(242,165,65,.25)}
+.dot.off{background:transparent;box-shadow:inset 0 0 0 2px rgba(27,74,85,.3)}
+#mute{pointer-events:auto;width:44px;height:44px;border:0;border-radius:22px;background:rgba(47,127,143,.16);color:#1b4a55;font:700 12px ui-rounded,-apple-system,system-ui,sans-serif;padding:0}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:calc(env(safe-area-inset-top) + 20px) 28px calc(env(safe-area-inset-bottom) + 24px);background:rgba(244,239,227,.8);transition:opacity .3s}
+.screen.hidden{opacity:0;pointer-events:none}
+h1{font:800 48px ui-rounded,-apple-system,system-ui,sans-serif;margin:0;letter-spacing:-1px}
+.sub{margin:12px 0 0;font-size:17px;line-height:1.4;opacity:.8;max-width:300px}
+.btn{margin-top:30px;background:#2f7f8f;color:#f4efe3;border-radius:999px;padding:16px 40px;min-height:44px;font:700 18px ui-rounded,-apple-system,system-ui,sans-serif;box-shadow:0 6px 0 #1f5763}
+.stat{font:600 15px ui-monospace,Menlo,monospace;margin-top:10px;opacity:.75}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div>
+    <div id="score">0</div>
+    <div id="best">BEST 0</div>
+    <div id="lives"></div>
+  </div>
+  <button id="mute" aria-label="Toggle sound">SOUND</button>
+</div>
+<div id="title" class="screen">
+  <h1>Paper Drift</h1>
+  <p class="sub">Drag anywhere to steer your boat. Dodge the dark rocks and gather the glowing lanterns.</p>
+  <div class="btn">Tap to start</div>
+</div>
+<div id="over" class="screen hidden">
+  <h1>Wrecked</h1>
+  <div class="stat" id="ovScore">SCORE 0</div>
+  <div class="stat" id="ovBest">BEST 0</div>
+  <div class="btn">Sail again</div>
+</div>
+
+<script>
+(() => {
+'use strict';
+// <!-- step: Setting up the canvas and sound -->
+const pal = ['#f4efe3', '#2f7f8f', '#f2a541'];
+const shore = '#e6dfcc', deep = '#24606d', rockCol = '#1b4a55', paper = '#fffdf7';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const elScore = document.getElementById('score'), elBest = document.getElementById('best');
+const elLives = document.getElementById('lives'), elMute = document.getElementById('mute');
+const elTitle = document.getElementById('title'), elOver = document.getElementById('over');
+const elOvScore = document.getElementById('ovScore'), elOvBest = document.getElementById('ovBest');
+
+let W = 0, H = 0, DPR = 1, boatY = 0;
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  boatY = H * 0.7;
+}
+window.addEventListener('resize', resize);
+resize();
+
+let ac = null;
+let muted = localStorage.getItem('pd_mute') === '1';
+function initAudio() {
+  if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (ac && ac.state === 'suspended') ac.resume();
+}
+function tone(f, dur, type, vol, slide) {
+  if (!ac || muted) return;
+  const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(ac.destination);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+function sfxCollect() { tone(660, 0.18, 'sine', 0.18, 990); setTimeout(() => tone(990, 0.22, 'sine', 0.12, 1320), 60); }
+function sfxHit() { tone(180, 0.35, 'sawtooth', 0.22, 60); tone(90, 0.4, 'triangle', 0.25, 40); }
+function sfxStart() { tone(440, 0.12, 'triangle', 0.14, 660); }
+function paintMute() { elMute.textContent = muted ? 'MUTED' : 'SOUND'; elMute.style.opacity = muted ? 0.55 : 1; }
+paintMute();
+elMute.addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  initAudio();
+  muted = !muted; localStorage.setItem('pd_mute', muted ? '1' : '0');
+  paintMute();
+  window.hostkit?.haptic?.('selection');
+});
+
+// <!-- step: Drawing the winding river -->
+// The river is a function of distance travelled, so the camera always follows the boat.
+function centerX(d) { return W * 0.5 + Math.sin(d * 0.0105) * W * 0.26 + Math.sin(d * 0.0041 + 2) * W * 0.1; }
+function halfW(d) { return W * 0.25 + Math.sin(d * 0.0068 + 1) * W * 0.03; }
+function hash(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+
+let dist = 0, speed = 0, time = 0, state = 'title', paused = false, lastT = 0;
+let ox = 0, target = 0, prevOx = 0, vx = 0;
+let score = 0, collected = 0, lives = 3, inv = 0, shakeT = 0;
+let best = parseInt(localStorage.getItem('pd_best') || '0', 10) || 0;
+let overAt = 0;
+let ents = [], parts = [], nextD = 0;
+
+function bankPath(cam, extra) {
+  const L = [], R = [];
+  for (let y = -10; y <= H + 10; y += 8) {
+    const d = dist + (boatY - y), c = centerX(d) + cam, h = halfW(d) + extra;
+    L.push([c - h, y]); R.push([c + h, y]);
+  }
+  ctx.beginPath();
+  L.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+  for (let i = R.length - 1; i >= 0; i--) ctx.lineTo(R[i][0], R[i][1]);
+  ctx.closePath();
+}
+
+// <!-- step: Placing rocks and floating lanterns -->
+function spawnUpTo(limit) {
+  while (nextD < limit) {
+    const rockChance = 0.5 + Math.min(0.2, dist * 0.00004);
+    if (Math.random() < rockChance) {
+      ents.push({ t: 'rock', d: nextD, f: (Math.random() * 2 - 1) * 0.75, r: 11 + Math.random() * 9, s: Math.random() * 10, taken: false });
+    } else {
+      const n = 1 + Math.floor(Math.random() * 3);
+      const base = (Math.random() * 2 - 1) * 0.55;
+      const drift = (Math.random() < 0.5 ? -1 : 1) * 0.12;
+      for (let i = 0; i < n; i++) {
+        ents.push({ t: 'lan', d: nextD + i * 36, f: base + drift * i, r: 12, s: Math.random() * 10, taken: false });
+      }
+    }
+    const gap = Math.max(85, 150 + Math.random() * 120 - Math.min(70, dist * 0.012));
+    nextD += gap;
+  }
+}
+
+// <!-- step: Steering the paper boat -->
+function setTarget(x) { target = x - W * 0.5; }
+window.addEventListener('pointerdown', e => {
+  initAudio();
+  window.hostkit?.haptic?.('selection');
+  if (state === 'title') { startGame(); return; }
+  if (state === 'over') {
+    if (performance.now() / 1000 - overAt > 0.8) startGame();
+    return;
+  }
+  setTarget(e.clientX);
+});
+window.addEventListener('pointermove', e => {
+  if (state === 'play' && (e.buttons || e.pointerType === 'touch')) setTarget(e.clientX);
+});
+
+function resetRun() {
+  dist = 0; ox = 0; target = 0; prevOx = 0; vx = 0;
+  score = 0; collected = 0; lives = 3; inv = 0; shakeT = 0;
+  ents = []; parts = []; nextD = 520;
+  spawnUpTo(dist + H * 1.5 + 300);
+  paintHUD();
+}
+function startGame() {
+  resetRun();
+  state = 'play';
+  elTitle.classList.add('hidden'); elOver.classList.add('hidden');
+  sfxStart();
+}
+function gameOver() {
+  state = 'over';
+  if (score > best) { best = score; localStorage.setItem('pd_best', String(best)); }
+  elOvScore.textContent = 'SCORE ' + score;
+  elOvBest.textContent = 'BEST ' + best;
+  elOver.classList.remove('hidden');
+  overAt = performance.now() / 1000;
+  window.hostkit?.haptic?.('error');
+}
+function paintHUD() {
+  elScore.textContent = String(score);
+  elBest.textContent = 'BEST ' + Math.max(best, score);
+  let h = '';
+  for (let i = 0; i < 3; i++) h += '<span class="dot' + (i < lives ? '' : ' off') + '"></span>';
+  if (elLives.dataset.v !== h) { elLives.innerHTML = h; elLives.dataset.v = h; }
+}
+
+// <!-- step: Collisions, scoring and the run loop -->
+function burst(x, y, col, n) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, s = 60 + Math.random() * 180;
+    parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 40, life: 0.6 + Math.random() * 0.4, max: 1, col, s: 2 + Math.random() * 3 });
+  }
+}
+function update(dt) {
+  time += dt;
+  if (state === 'play') {
+    speed = 170 + Math.min(190, dist * 0.02);
+  } else {
+    speed = 60;
+  }
+  dist += speed * dt;
+
+  // steering: auto-sway on title/over screens, player-driven in play
+  if (state !== 'play') target = Math.sin(time * 0.9) * halfW(dist) * 0.5;
+  const lim = halfW(dist) * 0.9;
+  target = Math.max(-lim, Math.min(lim, target));
+  prevOx = ox;
+  ox += (target - ox) * Math.min(1, dt * 11);
+  ox = Math.max(-lim, Math.min(lim, ox));
+  vx = dt > 0 ? (ox - prevOx) / dt : 0;
+
+  spawnUpTo(dist + H * 1.5 + 300);
+  inv -= dt;
+  shakeT = Math.max(0, shakeT - dt);
+
+  if (state === 'play') {
+    const bx = centerX(dist) + ox;
+    for (const e of ents) {
+      if (e.taken) continue;
+      const dd = e.d - dist;
+      if (Math.abs(dd) > 30) continue;
+      const ex = centerX(e.d) + e.f * halfW(e.d);
+      const hx = Math.abs(ex - bx);
+      if (e.t === 'lan' && Math.abs(dd) < 24 && hx < 22) {
+        e.taken = true; collected++;
+        burst(W * 0.5 + ox, boatY, pal[2], 14);
+        sfxCollect();
+        window.hostkit?.haptic?.('light');
+      } else if (e.t === 'rock' && inv <= 0 && Math.abs(dd) < 18 && hx < e.r + 7) {
+        lives--; inv = 1.3; shakeT = 0.45;
+        burst(W * 0.5 + ox, boatY, rockCol, 18);
+        sfxHit();
+        window.hostkit?.haptic?.(lives > 0 ? 'heavy' : 'error');
+        if (lives <= 0) { gameOver(); break; }
+      }
+    }
+    score = collected * 10 + Math.floor(dist / 100);
+    if (score > best) best = score;
+    paintHUD();
+  }
+  ents = ents.filter(e => e.d > dist - 160);
+
+  for (const p of parts) {
+    p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; p.vx *= 0.97;
+  }
+  parts = parts.filter(p => p.life > 0);
+}
+
+function drawBoat(x, y, tilt, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  // wake
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  for (let i = 0; i < 2; i++) {
+    ctx.beginPath();
+    ctx.moveTo(x - 10 + i * 20, y + 10);
+    ctx.lineTo(x - 16 + i * 32, y + 30 + i * 4);
+    ctx.stroke();
+  }
+  ctx.translate(x, y); ctx.rotate(tilt);
+  // hull
+  ctx.fillStyle = paper;
+  ctx.beginPath(); ctx.moveTo(-14, -6); ctx.lineTo(14, -6); ctx.lineTo(8, 9); ctx.lineTo(-8, 9); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = pal[2];
+  ctx.fillRect(-11, -1, 22, 3);
+  // sail
+  ctx.fillStyle = paper;
+  ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(0, -30); ctx.lineTo(11, -8); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(36,96,109,0.18)';
+  ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(0, -30); ctx.lineTo(-7, -8); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+function draw() {
+  ctx.save();
+  if (shakeT > 0) {
+    const m = shakeT * 14;
+    ctx.translate((Math.random() - 0.5) * m, (Math.random() - 0.5) * m);
+  }
+  ctx.fillStyle = pal[0];
+  ctx.fillRect(-20, -20, W + 40, H + 40);
+
+  const cam = W * 0.5 - centerX(dist);
+
+  // shore and river
+  bankPath(cam, 8); ctx.fillStyle = shore; ctx.fill();
+  bankPath(cam, 0); ctx.fillStyle = pal[1]; ctx.fill();
+  // bank edges
+  ctx.strokeStyle = deep; ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let y = -10; y <= H + 10; y += 8) {
+    const d = dist + (boatY - y), c = centerX(d) + cam, h = halfW(d);
+    if (y < 0) ctx.moveTo(c - h, y); else ctx.lineTo(c - h, y);
+  }
+  ctx.stroke();
+  ctx.beginPath();
+  for (let y = -10; y <= H + 10; y += 8) {
+    const d = dist + (boatY - y), c = centerX(d) + cam, h = halfW(d);
+    if (y < 0) ctx.moveTo(c + h, y); else ctx.lineTo(c + h, y);
+  }
+  ctx.stroke();
+
+  // ripples drifting down the river
+  ctx.strokeStyle = 'rgba(255,255,255,0.2)'; ctx.lineWidth = 2;
+  const k0 = Math.floor((dist - H * 0.5) / 60), k1 = Math.floor((dist + H) / 60);
+  for (let k = k0; k <= k1; k++) {
+    const d = k * 60 + hash(k) * 40;
+    const y = boatY - (d - dist);
+    const x = centerX(d) + cam + (hash(k + 0.5) * 2 - 1) * halfW(d) * 0.6;
+    ctx.beginPath(); ctx.ellipse(x, y, 9, 2.5, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  // obstacles and lanterns
+  for (const e of ents) {
+    if (e.taken) continue;
+    const y = boatY - (e.d - dist);
+    if (y < -60 || y > H + 60) continue;
+    const x = centerX(e.d) + cam + e.f * halfW(e.d);
+    if (e.t === 'rock') {
+      ctx.fillStyle = rockCol;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = i / 8 * Math.PI * 2;
+        const rr = e.r * (0.8 + 0.2 * hash(e.s + i));
+        const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr * 0.85;
+        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      }
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(244,239,227,0.22)';
+      ctx.beginPath(); ctx.ellipse(x - e.r * 0.3, y - e.r * 0.35, e.r * 0.4, e.r * 0.2, -0.5, 0, Math.PI * 2); ctx.fill();
+    } else {
+      const bob = Math.sin(time * 3 + e.s) * 3;
+      const ly = y + bob;
+      const g = ctx.createRadialGradient(x, ly, 2, x, ly, 30);
+      g.addColorStop(0, 'rgba(242,165,65,0.55)'); g.addColorStop(1, 'rgba(242,165,65,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, ly, 30, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = pal[2];
+      ctx.beginPath(); ctx.roundRect(x - 9, ly - 12, 18, 24, 6); ctx.fill();
+      ctx.fillStyle = '#fbe1b0';
+      ctx.fillRect(x - 3, ly - 6, 6, 12);
+      ctx.strokeStyle = '#c97c22'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(x, ly - 12); ctx.lineTo(x, ly - 17); ctx.stroke();
+    }
+  }
+
+  // boat
+  const bx = W * 0.5 + ox;
+  const tilt = Math.max(-0.35, Math.min(0.35, vx * 0.0009)) + Math.sin(time * 2.2) * 0.05;
+  const blink = inv > 0 && Math.floor(inv * 12) % 2 === 0;
+  drawBoat(bx, boatY, tilt, blink ? 0.35 : 1);
+
+  // particles
+  for (const p of parts) {
+    ctx.globalAlpha = Math.max(0, p.life / p.max);
+    ctx.fillStyle = p.col;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.s, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+// <!-- step: Title, pause and saving your best -->
+function frame(t) {
+  requestAnimationFrame(frame);
+  if (paused) { lastT = t; return; }
+  const dt = lastT ? Math.min(0.05, (t - lastT) / 1000) : 0;
+  lastT = t;
+  update(dt);
+  draw();
+  if (state !== 'play') paintHUD();
+}
+window.hostkit?.onPause?.(() => { paused = true; });
+window.hostkit?.onResume?.(() => { paused = false; lastT = 0; });
+document.addEventListener('visibilitychange', () => { if (document.hidden) paused = true; else { paused = false; lastT = 0; } });
+
+// initial state: quiet river behind the title
+resetRun();
+elBest.textContent = 'BEST ' + best;
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

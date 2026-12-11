@@ -1,0 +1,16 @@
+{
+  "title": "Lantern Drift",
+  "tagline": "Steer a paper boat, gather the lights",
+  "kind": "game",
+  "cover": {
+    "palette": [
+      "#10232b",
+      "#f4ead5",
+      "#f2a541"
+    ],
+    "pattern": "waves",
+    "seed": 4127
+  },
+  "prompt": "A one-thumb game where you guide a paper boat down a winding river, dodging rocks and collecting floating lanterns",
+  "createdAt": "2026-12-11T08:30:33.911Z"
+}
