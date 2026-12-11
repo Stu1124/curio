@@ -206,6 +206,89 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(el(app, "workbench.editor").waitForExistence(timeout: 5), "cancel returns to the editor")
     }
 
+    /// A make that fails mid-stream: plain message, Try again / Edit the idea, prompt kept.
+    @MainActor private func buildFailure(_ appearance: String, name: String) {
+        let app = launch(["-appearance", appearance, "-demoFail", "upstream", "-demoBuildSeconds", "4"], seed: false)
+        XCTAssertTrue(el(app, "makeBar").waitForExistence(timeout: 10))
+        el(app, "makeBar").tap()
+        el(app, "idea.Keeper").tap()
+        el(app, "workbench.make").tap()
+        XCTAssertTrue(el(app, "build.failure").waitForExistence(timeout: 15), "failure shown")
+        XCTAssertTrue(el(app, "build.retry").exists && el(app, "build.edit").exists)
+        sleep(1)
+        shot(name)
+        el(app, "build.edit").tap()
+        let editor = el(app, "workbench.editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue((editor.value as? String ?? "").contains("lighthouse keeper"), "prompt kept: \(String(describing: editor.value))")
+    }
+
+    @MainActor func testBuildFailureLight() throws { buildFailure("light", name: "46-build-failed-light") }
+    @MainActor func testBuildFailureDark() throws { buildFailure("dark", name: "56b-build-failed-dark") }
+
+    /// A change that fails: inline message with Try again; the curio is unchanged.
+    @MainActor func testChangeFailure() throws {
+        let app = launch(["-appearance", "light", "-demoFail", "upstream", "-demoBuildSeconds", "4"])
+        XCTAssertTrue(el(app, "cover.Lantern Drift").waitForExistence(timeout: 10))
+        el(app, "cover.Lantern Drift").press(forDuration: 1.2)
+        el(app, "Change").tap()
+        let chip = app.buttons["change.chip.Add sound"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        chip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(el(app, "change.failure").waitForExistence(timeout: 15), "failure line")
+        XCTAssertTrue(el(app, "change.retry").exists)
+        XCTAssertFalse(el(app, "take.4").exists, "no new take")
+        sleep(1)
+        shot("69-change-failed-light")
+    }
+
+    /// The server says paywall mid-flow (the client thought a free make was left): paywall with
+    /// the prompt kept; closing it returns to the editor with the prompt.
+    @MainActor func testServerPaywallMidFlow() throws {
+        let app = launch(["-appearance", "light", "-demoFail", "paywall"], seed: false)
+        XCTAssertTrue(el(app, "makeBar").waitForExistence(timeout: 10))
+        sleep(2)
+        el(app, "makeBar").tap()
+        el(app, "idea.Keeper").tap()
+        el(app, "workbench.make").tap()
+        XCTAssertTrue(el(app, "paywall.reason").waitForExistence(timeout: 8), "server paywall → paywall")
+        sleep(1)
+        el(app, "paywall.close").tap()
+        let editor = el(app, "workbench.editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 6), "back to the editor")
+        XCTAssertTrue((editor.value as? String ?? "").contains("lighthouse keeper"), "prompt kept: \(String(describing: editor.value))")
+    }
+
+    /// Group tabs scroll the deck to that group; Shuffle fills the editor.
+    @MainActor func testIdeaDeckTabsAndShuffle() throws {
+        let app = launch(["-appearance", "light"], seed: false)
+        XCTAssertTrue(el(app, "makeBar").waitForExistence(timeout: 10))
+        el(app, "makeBar").tap()
+        XCTAssertTrue(el(app, "workbench.editor").waitForExistence(timeout: 5))
+        el(app, "Tools").tap()
+        sleep(1)
+        XCTAssertTrue(el(app, "idea.Twenty-Five").waitForExistence(timeout: 3) && el(app, "idea.Twenty-Five").isHittable,
+                      "Tools tab brings the Tools cards into view")
+        shot("47b-workbench-tools")
+        el(app, "workbench.shuffle").tap()
+        sleep(1)
+        XCTAssertFalse((el(app, "workbench.editor").value as? String ?? "").isEmpty, "shuffle filled the editor")
+        // Keyboard up at XXL is covered separately.
+    }
+
+    @MainActor func testWorkbenchKeyboardXXL() throws {
+        let app = launch(["-appearance", "light", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"], seed: false)
+        XCTAssertTrue(el(app, "makeBar").waitForExistence(timeout: 10))
+        el(app, "makeBar").tap()
+        let editor = el(app, "workbench.editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.tap()
+        editor.typeText("A pocket metronome with a swinging pendulum")
+        sleep(1)
+        XCTAssertTrue(el(app, "workbench.make").isHittable, "Make it stays above the keyboard")
+        shot("47c-workbench-keyboard-xxl")
+    }
+
     @MainActor private func changeFlow(_ appearance: String, prefix: Int) {
         let app = launch(["-appearance", appearance])
         XCTAssertTrue(el(app, "cover.Lantern Drift").waitForExistence(timeout: 10))

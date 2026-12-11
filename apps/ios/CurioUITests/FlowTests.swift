@@ -53,10 +53,7 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(el(app, "makeBar").waitForExistence(timeout: 10))
         sleep(2) // account
         el(app, "makeBar").tap()
-        if !el(app, "workbench.editor").waitForExistence(timeout: 5) {
-            shot("99-flow-debug-no-workbench")
-            XCTFail("Workbench didn't open")
-        }
+        XCTAssertTrue(el(app, "workbench.editor").waitForExistence(timeout: 5), "Workbench opens")
         el(app, "idea.Keeper").tap()
         el(app, "workbench.make").tap()
     }
@@ -98,23 +95,14 @@ final class FlowTests: XCTestCase {
         app.launchArguments = ["-resetState", "-skipOnboarding", "-appearance", "light", "-apiBase", Self.mockBase, "-debugTier", "none"]
         app.launch()
         startMake(app)
-        if !el(app, "paywall.headline").waitForExistence(timeout: 8) {
-            shot("99-flow-debug-no-paywall")
-            XCTFail("0 free makes → paywall instead of a build")
-            return
-        }
+        XCTAssertTrue(el(app, "paywall.headline").waitForExistence(timeout: 8), "0 free makes → paywall instead of a build")
         XCTAssertTrue(el(app, "paywall.cta").waitForExistence(timeout: 8))
         sleep(2)
         shot("90-flow-paywall")
         el(app, "paywall.cta").tap()
         XCTAssertTrue(confirmPurchase(app), "StoreKit confirmation")
         // Purchase → paywall closes → the same make starts on its own.
-        if !el(app, "build").waitForExistence(timeout: 20) {
-            shot("99-flow-debug-after-purchase")
-            print("HIERARCHY:\n\(app.debugDescription)")
-            XCTFail("blocked make continued after purchase")
-            return
-        }
+        XCTAssertTrue(el(app, "build").waitForExistence(timeout: 20), "blocked make continued after purchase")
         sleep(3)
         shot("91-flow-after-purchase-building")
         XCTAssertTrue(app.buttons["player.close"].waitForExistence(timeout: 90), "landed in the Player")

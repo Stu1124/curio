@@ -208,9 +208,7 @@ struct PaywallView: View {
         purchasing = true
         defer { purchasing = false }
         do {
-            let done = try await app.purchases.purchase(product)
-            Self.log.notice("purchase \(product.id, privacy: .public) returned \(done, privacy: .public)")
-            if done { await app.purchaseCompleted() }
+            if try await app.purchases.purchase(product) { await app.purchaseCompleted() }
         } catch {
             Self.log.error("purchase failed: \(error.localizedDescription, privacy: .public)")
             errorText = "The purchase didn't go through. Try again."

@@ -198,13 +198,13 @@ struct ChangeSheet: View {
                 .font(.subheadline)
                 .foregroundStyle(Theme.ink2)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("change.failure")
             Spacer(minLength: 0)
             Button("Try again") { send(job.input) }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.ink)
                 .accessibilityIdentifier("change.retry")
         }
-        .accessibilityIdentifier("change.failure")
     }
 }
 

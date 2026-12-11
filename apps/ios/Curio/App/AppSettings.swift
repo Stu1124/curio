@@ -68,6 +68,9 @@ struct LaunchOptions {
     var demoAPI = false
     var demoBuildSeconds: Double = 8
     var demoFreeMakes = 1
+    /// DEBUG: `-demoFail upstream|paywall` makes the demo API fail makes and changes that way
+    /// (upstream: mid-stream after the first step; paywall: refused up front by the server).
+    var demoFail: String?
 
     static let current = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
 
@@ -87,5 +90,6 @@ struct LaunchOptions {
         apiBase = value("-apiBase")
         if let s = value("-demoBuildSeconds").flatMap(Double.init) { demoBuildSeconds = s }
         if let n = value("-demoFreeMakes").flatMap(Int.init) { demoFreeMakes = n }
+        demoFail = value("-demoFail")
     }
 }

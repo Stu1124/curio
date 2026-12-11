@@ -387,6 +387,40 @@ final class JobRunnerTests: XCTestCase {
         XCTAssertEqual(runner.loadPending()?.jobID, "job-d")
     }
 
+    /// A drop in the foreground reattaches on its own (GET /v1/jobs/:id replays) and lands.
+    @MainActor func testDroppedStreamReconnectsByItselfAndLands() async throws {
+        let (runner, store, _) = makeRunner()
+        MockURLProtocol.handler = { req, _ in
+            if req.url?.path == "/v1/jobs/job-auto" { return .init(body: Self.makeStream(jobID: "job-auto")) }
+            return .init(body: Self.sse([("job", #"{"id":"job-auto"}"#), ("status", #"{"phase":"writing"}"#)]))
+        }
+        runner.startMake(prompt: "x")
+        XCTAssertTrue(runner.isRunning)
+        let deadline = Date().addingTimeInterval(6)
+        while runner.state?.stage != .done && Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(runner.state?.stage, .done, "landed without a manual resume")
+        XCTAssertEqual(store.curios.count, 1)
+        XCTAssertTrue(MockURLProtocol.requests.contains { $0.0.url?.path == "/v1/jobs/job-auto" }, "reattached via the replay endpoint")
+    }
+
+    /// A resumable job counts as running: no second job, and dismiss() doesn't drop it.
+    @MainActor func testResumableJobBlocksNewJobsAndSurvivesDismiss() async throws {
+        let (runner, _, _) = makeRunner()
+        MockURLProtocol.handler = { _, _ in
+            .init(body: Self.sse([("job", #"{"id":"job-held"}"#), ("status", #"{"phase":"writing"}"#)]))
+        }
+        runner.startMake(prompt: "x")
+        try await waitUntilTerminal(runner)
+        XCTAssertEqual(runner.state?.resumable, true)
+        XCTAssertTrue(runner.isRunning)
+        XCTAssertFalse(runner.startMake(prompt: "another"), "one job at a time")
+        runner.dismiss()
+        XCTAssertNotNil(runner.state, "dismiss leaves a resumable job alone")
+        XCTAssertEqual(runner.loadPending()?.jobID, "job-held")
+        runner.cancel()
+        XCTAssertNil(runner.loadPending())
+    }
+
     /// A change records the take it started from (what Undo goes back to).
     @MainActor func testChangeRecordsBaseTake() async throws {
         let (runner, store, _) = makeRunner()

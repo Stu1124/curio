@@ -17,11 +17,21 @@ nonisolated final class DemoURLProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) private static var finished: [String: [(String, String)]] = [:]
     nonisolated(unsafe) private static var cancelled: Set<String> = []
 
-    static func configure(buildSeconds: Double, freeMakes: Int) {
+    /// "upstream" | "paywall" | nil
+    nonisolated(unsafe) private static var failure: String?
+
+    static func configure(buildSeconds: Double, freeMakes: Int, failure: String? = nil) {
         lock.withLock {
             self.buildSeconds = buildSeconds
             self.freeMakesLeft = freeMakes
+            self.failure = failure
         }
+    }
+
+    /// The make/change script cut short by an upstream error after the first step.
+    private static func failedMidway(_ events: [(String, String)]) -> [(String, String)] {
+        let cut = (events.firstIndex { $0.0 == "step" } ?? 2) + 2
+        return Array(events.prefix(cut)) + [("error", #"{"code":"upstream","message":"Something went wrong while building. Try again."}"#)]
     }
 
     static func session() -> URLSession {
@@ -53,11 +63,13 @@ nonisolated final class DemoURLProtocol: URLProtocol, @unchecked Sendable {
 
         case ("POST", "/v1/make"):
             let prompt = (try? JSONDecoder().decode([String: String].self, from: body ?? Data()))?["prompt"] ?? ""
+            let failure = Self.lock.withLock { Self.failure }
             let allowed = Self.lock.withLock { isPro || Self.freeMakesLeft > 0 }
-            guard allowed else {
+            guard allowed && failure != "paywall" else {
                 return respond(402, Self.sse([("error", #"{"code":"paywall","message":"You've used your free make."}"#)]))
             }
-            stream(Self.makeEvents(prompt: prompt), seconds: Self.lock.withLock { Self.buildSeconds }) {
+            let events = Self.makeEvents(prompt: prompt)
+            stream(failure == "upstream" ? Self.failedMidway(events) : events, seconds: Self.lock.withLock { Self.buildSeconds }) {
                 if !isPro { Self.lock.withLock { Self.freeMakesLeft = max(0, Self.freeMakesLeft - 1) } }
             }
 
@@ -66,12 +78,14 @@ nonisolated final class DemoURLProtocol: URLProtocol, @unchecked Sendable {
             guard let b = try? JSONDecoder().decode(Body.self, from: body ?? Data()) else {
                 return respond(400, Self.sse([("error", #"{"code":"bad_request","message":"Say what should change."}"#)]))
             }
+            let failure = Self.lock.withLock { Self.failure }
             let allowed = Self.lock.withLock { isPro || Self.freeChangesLeft > 0 }
-            guard allowed else {
+            guard allowed && failure != "paywall" else {
                 return respond(402, Self.sse([("error", #"{"code":"paywall","message":"You've used your free changes."}"#)]))
             }
             let seconds = max(3, Self.lock.withLock { Self.buildSeconds } * 0.5)
-            stream(Self.changeEvents(instruction: b.instruction, meta: b.meta), seconds: seconds) {
+            let events = Self.changeEvents(instruction: b.instruction, meta: b.meta)
+            stream(failure == "upstream" ? Self.failedMidway(events) : events, seconds: seconds) {
                 if !isPro { Self.lock.withLock { Self.freeChangesLeft = max(0, Self.freeChangesLeft - 1) } }
             }
 

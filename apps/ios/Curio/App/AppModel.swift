@@ -57,18 +57,14 @@ final class AppModel {
         settings = AppSettings(defaults: defaults)
         if launch.skipOnboarding { settings.hasOnboarded = true }
         if let a = launch.appearance { settings.appearance = a }
-        #if DEBUG
-        if let tier = launch.debugTier { settings.debugTier = tier == "none" ? "" : tier }
-        if let base = launch.apiBase { settings.apiBaseOverride = base }
-        #endif
-
         store = CurioStore(defaults: defaults)
         #if DEBUG
         if launch.demoAPI {
-            DemoURLProtocol.configure(buildSeconds: launch.demoBuildSeconds, freeMakes: launch.demoFreeMakes)
+            DemoURLProtocol.configure(buildSeconds: launch.demoBuildSeconds, freeMakes: launch.demoFreeMakes,
+                                      failure: launch.demoFail)
             api = APIClient(baseURL: URL(string: "http://demo.invalid")!, session: DemoURLProtocol.session())
         } else {
-            api = APIClient(baseURL: settings.effectiveAPIBase)
+            api = APIClient(baseURL: Self.launchAPIBase(launch) ?? settings.effectiveAPIBase)
         }
         #else
         api = APIClient(baseURL: settings.effectiveAPIBase)
@@ -81,7 +77,7 @@ final class AppModel {
         store.onDelete = { CurioRuntime.purgeWebsiteData(for: $0) }
         api.entitlement = { [weak purchases] in purchases?.entitlementJWS }
         #if DEBUG
-        api.debugTier = settings.debugTier.isEmpty ? nil : settings.debugTier
+        api.debugTier = Self.effectiveDebugTier(launch: launch, settings: settings)
         #endif
         jobs.onFinish = { [weak self] state in self?.jobFinished(state) }
 
@@ -117,12 +113,28 @@ final class AppModel {
 
     /// Re-reads DEBUG overrides into the client.
     func applyDebugOverrides() {
-        if !LaunchOptions.current.demoAPI { api.baseURL = settings.effectiveAPIBase }
+        let launch = LaunchOptions.current
         #if DEBUG
-        api.debugTier = settings.debugTier.isEmpty ? nil : settings.debugTier
+        if !launch.demoAPI { api.baseURL = Self.launchAPIBase(launch) ?? settings.effectiveAPIBase }
+        api.debugTier = Self.effectiveDebugTier(launch: launch, settings: settings)
+        #else
+        api.baseURL = settings.effectiveAPIBase
         #endif
         Task { await refreshAccount() }
     }
+
+    #if DEBUG
+    /// `-apiBase` / `-debugTier` apply to this launch only (never written to UserDefaults, so a
+    /// test run can't leave the app pointed at a mock server).
+    static func launchAPIBase(_ launch: LaunchOptions) -> URL? {
+        launch.apiBase.flatMap(URL.init(string:)).flatMap { $0.scheme == nil ? nil : $0 }
+    }
+
+    static func effectiveDebugTier(launch: LaunchOptions, settings: AppSettings) -> String? {
+        if let tier = launch.debugTier { return tier == "none" ? nil : tier }
+        return settings.debugTier.isEmpty ? nil : settings.debugTier
+    }
+    #endif
 
     // MARK: Curio actions (Shelf context menu, Player)
 
@@ -254,7 +266,6 @@ final class AppModel {
     func purchaseCompleted() async {
         Haptics.done()
         await refreshAccount()
-        log.notice("purchase completed; pro=\(self.isPro, privacy: .public) blocked=\(String(describing: self.blocked), privacy: .public)")
         let next = blocked
         blocked = nil
         router.dismissSheet()
@@ -272,7 +283,6 @@ final class AppModel {
 
     /// Closed without buying: go back to what they were doing, with their words kept.
     func paywallClosed() {
-        log.notice("paywall closed without a purchase")
         let previous = blocked
         blocked = nil
         router.dismissSheet()

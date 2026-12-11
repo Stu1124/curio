@@ -79,7 +79,9 @@ final class JobRunner {
     static let expectedChars = 14_000.0
 
     private(set) var state: State?
-    var isRunning: Bool { state.map { !$0.isTerminal } ?? false }
+    /// True while a job is in flight — including a resumable one (stream dropped, job still on the
+    /// server). One job at a time.
+    var isRunning: Bool { state.map { !$0.isTerminal || $0.resumable } ?? false }
 
     /// Called once when a job lands (done) or fails. AppModel uses it for toasts/haptics.
     var onFinish: ((State) -> Void)?
@@ -93,6 +95,8 @@ final class JobRunner {
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     /// Streams cancelled before their `job` event: they send the server cancel when it arrives.
     private var cancelWhenIDArrives: Set<UUID> = []
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectAttempt = 0
 
     private static let pendingKey = "curio.pendingJob"
     private static let completedKey = "curio.completedJobs"
@@ -142,6 +146,8 @@ final class JobRunner {
             streamTask?.cancel()
         }
         if running, let jobID { sendServerCancel(jobID) }
+        reconnectTask?.cancel()
+        reconnectTask = nil
         token = UUID()
         streamTask = nil
         savePending(nil)
@@ -161,7 +167,8 @@ final class JobRunner {
 
     /// Clears a finished or failed state so the UI can return to idle.
     func dismiss() {
-        guard let state, state.isTerminal else { return }
+        // A resumable job is still running on the server: only cancel() lets go of it.
+        guard let state, state.isTerminal, !state.resumable else { return }
         if state.stage == .failed { savePending(nil) }
         self.state = nil
     }
@@ -196,6 +203,7 @@ final class JobRunner {
         token = UUID()
         let myToken = token
         streamTask?.cancel()
+        if !isResume { reconnectAttempt = 0 } // a new job starts with a fresh backoff
         savePending(pending)
         // A resume replays from the start: reset everything derived from events.
         state = State(kind: pending.kind, input: pending.input, curioID: pending.curioID, jobID: pending.jobID,
@@ -319,6 +327,23 @@ final class JobRunner {
         if !keepPending { savePending(nil) }
         endBackgroundTask()
         onFinish?(s)
+        if s.resumable { scheduleReconnect() }
+    }
+
+    // MARK: Reconnect
+
+    /// A dropped stream while the app is in the foreground reattaches by itself, backing off
+    /// 1, 2, 4… up to 30s. (In the background it waits for `resumeIfNeeded()` on foreground.)
+    private func scheduleReconnect() {
+        reconnectTask?.cancel()
+        let delay = min(30, pow(2, Double(reconnectAttempt)))
+        reconnectAttempt += 1
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled, self.state?.resumable == true,
+                  UIApplication.shared.applicationState != .background else { return }
+            self.resumeIfNeeded()
+        }
     }
 
     // MARK: Background time

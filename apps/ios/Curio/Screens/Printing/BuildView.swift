@@ -285,7 +285,12 @@ struct StepLog: View {
         let tail = Entry(id: steps.count, text: "")
         if state.resumable { return Array(steps.suffix(lines - 1)) + [Entry(id: tail.id, text: "Picking it back up…")] }
         if steps.isEmpty {
-            return [Entry(id: -1, text: state.stage == .connecting ? "Starting" : "Planning it out")]
+            let text = switch state.stage {
+            case .connecting: "Starting"
+            case .thinking: "Planning it out"
+            default: "Writing it"
+            }
+            return [Entry(id: -1, text: text)]
         }
         if state.stage == .done {
             return Array(steps.suffix(lines - 1)) + [Entry(id: tail.id, text: state.kind == .make ? "Done" : "Landed")]
