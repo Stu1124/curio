@@ -1,0 +1,315 @@
+import Foundation
+import UIKit
+import os
+
+/// Runs make/change jobs against the API and lands results in the store.
+///
+/// Observable state for Phase 2's Build screen and Change sheet: read `state` (nil when idle).
+/// Builds survive backgrounding: the in-flight job is persisted, a background task keeps the
+/// stream alive as long as iOS allows, and `resumeIfNeeded()` (called on launch and on
+/// foreground) reattaches via `GET /v1/jobs/:id`, which replays every event from the start.
+@Observable
+@MainActor
+final class JobRunner {
+    enum Kind: String, Codable, Sendable { case make, change }
+
+    enum Stage: Equatable, Sendable {
+        /// Request sent, no events yet.
+        case connecting
+        /// Model is planning (no text yet) — show "Planning it out".
+        case thinking
+        /// Text is streaming.
+        case writing
+        case finishing
+        /// Landed in the store. `curioID`/`take` on the state say where.
+        case done
+        case failed
+    }
+
+    /// Everything a build/change UI needs to render.
+    struct State: Equatable {
+        var kind: Kind
+        /// The make prompt or the change instruction.
+        var input: String
+        /// Target curio for a change; the new curio's id once a make is done.
+        var curioID: UUID?
+        var jobID: String?
+        var stage: Stage
+        /// Title, tagline, kind and cover as soon as the `meta` event lands.
+        var meta: CurioMeta?
+        /// Step markers in order ("Drawing the river").
+        var steps: [String] = []
+        /// Streamed characters so far.
+        var chars = 0
+        var startedAt: Date
+        var finishedAt: Date?
+        /// Change summary from the model ("Made the ball faster").
+        var summary: String?
+        /// The take that was written (1 for a make).
+        var take: Int?
+        var failure: JobFailure?
+
+        /// 0…1, eased and capped at 0.92 until done.
+        var progress: Double {
+            if stage == .done { return 1 }
+            let x = min(Double(chars) / JobRunner.expectedChars, 1)
+            return 0.92 * (1 - pow(1 - x, 2.2)) // ease-out
+        }
+
+        var isTerminal: Bool { stage == .done || stage == .failed }
+    }
+
+    /// Persisted so a job survives the app being killed.
+    struct Pending: Codable, Equatable {
+        var jobID: String?
+        var kind: Kind
+        var input: String
+        var curioID: UUID?
+        var startedAt: Date
+    }
+
+    /// Expected output size (brief: 10–14k chars).
+    static let expectedChars = 14_000.0
+
+    private(set) var state: State?
+    var isRunning: Bool { state.map { !$0.isTerminal } ?? false }
+
+    /// Called once when a job lands (done) or fails. AppModel uses it for toasts/haptics.
+    var onFinish: ((State) -> Void)?
+
+    private let api: APIClient
+    private let store: CurioStore
+    private let defaults: UserDefaults
+    private let log = Logger(subsystem: "com.aristu.curio", category: "jobs")
+    private var streamTask: Task<Void, Never>?
+    private var token = UUID()
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+    private static let pendingKey = "curio.pendingJob"
+    private static let completedKey = "curio.completedJobs"
+
+    init(api: APIClient, store: CurioStore, defaults: UserDefaults = .standard) {
+        self.api = api
+        self.store = store
+        self.defaults = defaults
+    }
+
+    // MARK: Public API
+
+    /// Starts a make. Replaces any finished/failed state; ignored while another job runs.
+    func startMake(prompt: String) {
+        let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty, !isRunning else { return }
+        let pending = Pending(jobID: nil, kind: .make, input: prompt, curioID: nil, startedAt: .now)
+        begin(pending, request: api.makeRequest(prompt: prompt))
+    }
+
+    /// Starts a change on a curio's current take.
+    func startChange(curioID: UUID, instruction: String) {
+        let instruction = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !instruction.isEmpty, !isRunning, let curio = store.curio(curioID),
+              let data = try? store.currentHTML(for: curioID), let html = String(data: data, encoding: .utf8) else { return }
+        let pending = Pending(jobID: nil, kind: .change, input: instruction, curioID: curioID, startedAt: .now)
+        let req = api.changeRequest(html: html, meta: curio.meta, instruction: instruction, history: store.history(for: curioID))
+        begin(pending, request: req)
+    }
+
+    /// Stops following the job and forgets it. (The server may still finish it; quota is
+    /// only charged on done, and the result is simply not collected.)
+    func cancel() {
+        token = UUID()
+        streamTask?.cancel()
+        streamTask = nil
+        savePending(nil)
+        endBackgroundTask()
+        state = nil
+    }
+
+    /// Clears a finished or failed state so the UI can return to idle.
+    func dismiss() {
+        guard let state, state.isTerminal else { return }
+        if state.stage == .failed { savePending(nil) }
+        self.state = nil
+    }
+
+    /// Reattaches to a persisted job (launch / foreground). Safe to call repeatedly.
+    func resumeIfNeeded() {
+        guard streamTask == nil, let pending = loadPending() else { return }
+        guard let jobID = pending.jobID else {
+            // The app died before the server assigned an id; nothing to resume.
+            savePending(nil)
+            return
+        }
+        if let done = completed()[jobID] {
+            // Already landed (e.g. done arrived just before the app was killed).
+            savePending(nil)
+            state = State(kind: pending.kind, input: pending.input, curioID: done.curioID, jobID: jobID,
+                          stage: .done, startedAt: pending.startedAt, finishedAt: .now, take: done.take)
+            return
+        }
+        log.info("resuming job \(jobID, privacy: .public)")
+        begin(pending, request: api.jobRequest(id: jobID), isResume: true)
+    }
+
+    // MARK: Streaming
+
+    private func begin(_ pending: Pending, request: URLRequest, isResume: Bool = false) {
+        token = UUID()
+        let myToken = token
+        streamTask?.cancel()
+        savePending(pending)
+        // A resume replays from the start: reset everything derived from events.
+        state = State(kind: pending.kind, input: pending.input, curioID: pending.curioID, jobID: pending.jobID,
+                      stage: .connecting, startedAt: pending.startedAt)
+        beginBackgroundTask()
+        let stream = api.stream(request)
+        streamTask = Task { [weak self] in
+            do {
+                for try await event in stream {
+                    guard let self, self.token == myToken else { return }
+                    self.apply(event)
+                    if self.state?.isTerminal == true { break }
+                }
+                guard let self, self.token == myToken else { return }
+                if self.state?.isTerminal != true {
+                    self.fail(JobFailure(code: .upstream, message: "The connection dropped. It will pick up when you're back."), keepPending: true)
+                }
+            } catch {
+                guard let self, self.token == myToken else { return }
+                if error is CancellationError { return }
+                let apiError = error as? APIError ?? .unreachable(error.localizedDescription)
+                if isResume, apiError.isNotFound {
+                    self.fail(JobFailure(code: .expired, message: "That build expired. Try again."), keepPending: false)
+                } else {
+                    let failure = apiError.failure
+                    // Network trouble with a known job id: keep it so foreground can resume.
+                    let keep = failure.code == .unreachable && self.state?.jobID != nil
+                    self.fail(failure, keepPending: keep)
+                }
+            }
+            self?.streamTask = nil
+        }
+    }
+
+    private func apply(_ event: JobEvent) {
+        guard var s = state else { return }
+        switch event {
+        case .job(let id):
+            s.jobID = id
+            if var p = loadPending() { p.jobID = id; savePending(p) }
+        case .status(let phase):
+            switch phase {
+            case .thinking: s.stage = .thinking
+            case .writing: s.stage = .writing
+            case .finishing: s.stage = .finishing
+            }
+        case .meta(let meta):
+            s.meta = meta
+        case .step(let text):
+            if s.steps.last != text { s.steps.append(text) }
+            if s.stage == .connecting || s.stage == .thinking { s.stage = .writing }
+        case .progress(let chars):
+            s.chars = max(s.chars, chars)
+            if s.stage == .connecting || s.stage == .thinking { s.stage = .writing }
+        case .done(let done):
+            state = s
+            land(done)
+            return
+        case .error(let failure):
+            state = s
+            fail(failure, keepPending: false)
+            return
+        }
+        state = s
+    }
+
+    /// Writes the result into the store exactly once per job id.
+    private func land(_ done: JobDone) {
+        guard var s = state else { return }
+        let jobID = s.jobID ?? UUID().uuidString
+        if let prior = completed()[jobID] {
+            s.curioID = prior.curioID
+            s.take = prior.take
+        } else {
+            do {
+                switch s.kind {
+                case .make:
+                    let curio = try store.add(meta: done.meta, html: done.html, prompt: s.input, summary: done.summary ?? "First take")
+                    s.curioID = curio.id
+                    s.take = 1
+                case .change:
+                    guard let id = s.curioID else { throw CurioStore.StoreError.notFound }
+                    let take = try store.addTake(to: id, html: done.html, meta: done.meta,
+                                                 summary: done.summary ?? s.input, instruction: s.input)
+                    s.take = take.n
+                }
+                recordCompleted(jobID: jobID, curioID: s.curioID, take: s.take)
+            } catch {
+                state = s
+                fail(JobFailure(code: .unknown, message: error.localizedDescription), keepPending: false)
+                return
+            }
+        }
+        s.meta = done.meta
+        s.summary = done.summary
+        s.stage = .done
+        s.finishedAt = .now
+        state = s
+        savePending(nil)
+        endBackgroundTask()
+        onFinish?(s)
+    }
+
+    private func fail(_ failure: JobFailure, keepPending: Bool) {
+        guard var s = state else { return }
+        s.stage = .failed
+        s.failure = failure
+        s.finishedAt = .now
+        state = s
+        if !keepPending { savePending(nil) }
+        endBackgroundTask()
+        onFinish?(s)
+    }
+
+    // MARK: Background time
+
+    private func beginBackgroundTask() {
+        endBackgroundTask()
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "curio-job") { [weak self] in
+            // Out of time: the stream will drop; the pending job resumes on foreground.
+            MainActor.assumeIsolated { self?.endBackgroundTask() }
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
+    // MARK: Persistence
+
+    func loadPending() -> Pending? {
+        defaults.data(forKey: Self.pendingKey).flatMap { try? JSONDecoder().decode(Pending.self, from: $0) }
+    }
+
+    private func savePending(_ p: Pending?) {
+        if let p, let data = try? JSONEncoder().encode(p) { defaults.set(data, forKey: Self.pendingKey) }
+        else { defaults.removeObject(forKey: Self.pendingKey) }
+    }
+
+    private struct Completed: Codable { var curioID: UUID?; var take: Int?; var at: Date }
+
+    private func completed() -> [String: Completed] {
+        defaults.data(forKey: Self.completedKey).flatMap { try? JSONDecoder().decode([String: Completed].self, from: $0) } ?? [:]
+    }
+
+    private func recordCompleted(jobID: String, curioID: UUID?, take: Int?) {
+        var all = completed()
+        all[jobID] = Completed(curioID: curioID, take: take, at: .now)
+        if all.count > 40 {
+            for (k, _) in all.sorted(by: { $0.value.at < $1.value.at }).prefix(all.count - 40) { all[k] = nil }
+        }
+        if let data = try? JSONEncoder().encode(all) { defaults.set(data, forKey: Self.completedKey) }
+    }
+}

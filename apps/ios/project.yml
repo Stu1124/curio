@@ -85,6 +85,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Curio.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Curio"
         BUNDLE_LOADER: "$(TEST_HOST)"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
 
   CurioUITests:
     type: bundle.ui-testing
@@ -98,6 +99,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.aristu.curio.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Curio
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
 
 schemes:
   Curio:
