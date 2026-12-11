@@ -1,0 +1,37 @@
+# Curio API — local development only for now (`npm run dev` / scripts/dev.sh).
+# Before a real deploy: create the KV namespaces and replace the placeholder ids.
+name = "curio-api"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[durable_objects.bindings]]
+name = "JOB"
+class_name = "Job"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Job"]
+
+[[kv_namespaces]]
+binding = "QUOTA"
+id = "00000000000000000000000000000001" # placeholder (local simulation)
+
+[[kv_namespaces]]
+binding = "SHARES"
+id = "00000000000000000000000000000002" # placeholder (local simulation)
+
+[vars]
+MAKE_MODEL = "claude-opus-5-5"
+CHANGE_MODEL = "claude-opus-5-5"
+MAKE_EFFORT = "low"
+CHANGE_EFFORT = "low"
+FREE_MAKES = "1"
+FREE_CHANGES = "5"
+PRO_DAILY_ACTIONS = "40"
+PRO_PRODUCT_IDS = "curio.pro.yearly,curio.pro.monthly"
+BUNDLE_ID = "com.aristu.curio"
+RATE_LIMIT_PER_MIN = "12"
+# Secrets (never here): ANTHROPIC_API_KEY.
+# Dev-only flags live in .dev.vars (written by scripts/dev.sh):
+#   ALLOW_UNVERIFIED_ENTITLEMENTS=true, ALLOW_DEBUG_TIER=true
