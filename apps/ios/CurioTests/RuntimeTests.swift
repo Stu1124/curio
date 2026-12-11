@@ -60,6 +60,40 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(junk, RuntimeError(message: "Unknown error", line: 0, col: 0))
     }
 
+    /// WebRTC bypasses CSP (ICE/STUN/TURN isn't `connect-src`), so it must not exist in a curio —
+    /// not in the page, and not via a fresh iframe's globals either.
+    @MainActor func testWebRTCIsUnavailable() async throws {
+        let html = """
+        <!DOCTYPE html><html><head></head><body><script>
+        var out = {type:'probe', main: typeof RTCPeerConnection, frame: 'n/a', srcdoc: 'n/a', cands: 0};
+        try { var f = document.createElement('iframe'); document.body.appendChild(f);
+              out.frame = typeof f.contentWindow.RTCPeerConnection; } catch (e) { out.frame = 'threw'; }
+        try { var Ctor = (out.frame === 'function') ? f.contentWindow.RTCPeerConnection : window.RTCPeerConnection;
+              var pc = new Ctor({iceServers:[{urls:'stun:127.0.0.1:3478'}]}); pc.createDataChannel('x');
+              pc.onicecandidate = function(e){ if (e.candidate) out.cands++; };
+              pc.createOffer().then(function(o){ return pc.setLocalDescription(o); }).catch(function(){});
+        } catch (e) {}
+        var s = document.createElement('iframe'); s.srcdoc = '<script>parent.__srcdoc = typeof RTCPeerConnection<\\/script>';
+        document.body.appendChild(s);
+        setTimeout(function(){ out.srcdoc = String(window.__srcdoc); webkit.messageHandlers.hostkit.postMessage(out); }, 1500);
+        </script></body></html>
+        """
+        let runtime = CurioRuntime(resolve: { _, _ in CurioSchemeHandler.Resource(data: Data(html.utf8)) })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.addSubview(runtime.webView)
+        runtime.webView.frame = window.bounds
+        window.isHidden = false
+        let probe = expectation(description: "probe")
+        var msg: [String: Any] = [:]
+        runtime.onMessage = { m in if m["type"] as? String == "probe" { msg = m; probe.fulfill() } }
+        runtime.load(host: "rtc-probe")
+        await fulfillment(of: [probe], timeout: 15)
+        XCTAssertEqual(msg["main"] as? String, "undefined", "\(msg)")
+        XCTAssertNotEqual(msg["frame"] as? String, "function", "\(msg)")
+        XCTAssertNotEqual(msg["srcdoc"] as? String, "function", "\(msg)")
+        XCTAssertEqual((msg["cands"] as? NSNumber)?.intValue, 0, "no ICE gathering: \(msg)")
+    }
+
     /// A curio can't navigate away (https or another curio's origin) or open windows.
     @MainActor func testNavigationLockdown() async throws {
         let id = UUID()

@@ -52,6 +52,7 @@ final class CurioRuntime: NSObject {
         config.preferences.isElementFullscreenEnabled = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.dataDetectorTypes = []
+        config.userContentController.addUserScript(Self.networkLockScript)
         config.userContentController.addUserScript(Self.runtimeScript(safeArea: safeArea))
 
         webView = WKWebView(frame: .zero, configuration: config)
@@ -74,6 +75,13 @@ final class CurioRuntime: NSObject {
         webView.isInspectable = true
         #endif
     }
+
+    /// WebRTC is not covered by CSP (`connect-src` doesn't apply to ICE/STUN/TURN), and WKWebView
+    /// exposes it on the curio origin (a secure context), so a page could send UDP to any host.
+    /// Curios never need it: remove it in every frame before page code runs.
+    static let networkLockScript = WKUserScript(source: """
+        (function(){["RTCPeerConnection","webkitRTCPeerConnection","RTCIceTransport","RTCDtlsTransport","RTCSctpTransport"].forEach(function(n){try{delete window[n]}catch(e){}try{if(n in window)Object.defineProperty(window,n,{value:undefined,writable:false,configurable:false})}catch(e){}})})();
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: false)
 
     static func runtimeScript(safeArea: UIEdgeInsets) -> WKUserScript {
         let shim = Bundle.main.url(forResource: "hostkit-runtime", withExtension: "js")
